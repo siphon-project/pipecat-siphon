@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/siphon-project/pipecat-siphon/main/assets/pipecat-siphon-reversed.png">
+    <img src="https://raw.githubusercontent.com/siphon-project/pipecat-siphon/main/assets/pipecat-siphon.png" alt="SIPhon /pipecat" width="640">
+  </picture>
+</p>
+
 # pipecat-siphon
 
 A [pipecat](https://github.com/pipecat-ai/pipecat) frame serializer for the media WebSocket
