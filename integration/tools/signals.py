@@ -4,16 +4,25 @@ Everything here is a closed-form function of a sample index. There is no RNG, no
 wall clock, so the same fixture bytes come out on every machine and every run, and the analyser
 can recompute the reference signal instead of shipping a golden blob.
 
-The one dependency is :mod:`audioop` (``audioop-lts`` on Python 3.13+), which pipecat already
-pulls in. G.711 encoding is *not* hand-written here on purpose: a codec written next to the test
-that consumes it shares the test's mistakes.
+G.711 A-law comes from :mod:`audioop` where the interpreter still has it (the SIPp container
+installs ``audioop-lts`` for it), and from pipecat's own table-driven codec otherwise. It is *not*
+hand-written here on purpose: a codec written next to the test that consumes it shares the test's
+mistakes.
 """
 
 from __future__ import annotations
 
-import audioop
 import math
 from dataclasses import dataclass
+
+HAVE_AUDIOOP: bool
+try:
+    import audioop
+
+    HAVE_AUDIOOP = True
+except ModuleNotFoundError:  # Python 3.13 removed it from the standard library.
+    HAVE_AUDIOOP = False
+    from pipecat.audio import g711
 
 __all__ = [
     "BOT_MARKER_HALF_RATE_HZ",
@@ -264,11 +273,15 @@ def turntaking_fixture() -> Fixture:
 
 def pcm_to_alaw(pcm: bytes) -> bytes:
     """Encode little-endian 16-bit PCM to G.711 A-law."""
+    if not HAVE_AUDIOOP:
+        return g711.pcm_to_alaw(pcm)
     return audioop.lin2alaw(pcm, SAMPLE_WIDTH)
 
 
 def alaw_to_pcm(payload: bytes) -> bytes:
     """Decode G.711 A-law to little-endian 16-bit PCM."""
+    if not HAVE_AUDIOOP:
+        return g711.alaw_to_pcm(payload)
     return audioop.alaw2lin(payload, SAMPLE_WIDTH)
 
 
