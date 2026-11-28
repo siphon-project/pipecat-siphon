@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import audioop
 import dataclasses
 from collections import deque
 from typing import Any, Literal
@@ -40,6 +39,7 @@ from pipecat.frames.frames import (
 from pipecat.processors.frame_processor import FrameProcessorSetup
 from pipecat.serializers.base_serializer import FrameSerializer
 
+from pipecat_siphon import _pcm
 from pipecat_siphon.protocol import (
     ClearData,
     ControlMessage,
@@ -333,7 +333,7 @@ class SiphonFrameSerializer(FrameSerializer):
         # Pipecat produces host-order (little-endian) 16-bit PCM. Fold any multi-channel frame
         # down to mono first so the resampler sees a single stream of samples.
         if frame.num_channels == 2:
-            pcm = audioop.tomono(pcm, _SAMPLE_WIDTH, 0.5, 0.5)
+            pcm = _pcm.mix_to_mono(pcm)
         elif frame.num_channels != 1:
             logger.warning(
                 f"{self}: dropping outbound audio with {frame.num_channels} channels, "
@@ -361,10 +361,10 @@ class SiphonFrameSerializer(FrameSerializer):
         if wire.channels == 2:
             # The wire is stereo (caller on 0, callee on 1). A bot speaks with one voice, so the
             # same audio goes to both channels rather than silencing one of them.
-            payload = audioop.tostereo(payload, _SAMPLE_WIDTH, 1, 1)
+            payload = _pcm.duplicate_to_stereo(payload)
 
         if wire.encoding is Encoding.L16 and wire.endianness is Endianness.BIG:
-            payload = audioop.byteswap(payload, _SAMPLE_WIDTH)
+            payload = _pcm.swap_byte_order(payload)
 
         return bytes(payload)
 
@@ -528,7 +528,7 @@ class SiphonFrameSerializer(FrameSerializer):
             )
             return None
         if wire.endianness is Endianness.BIG:
-            payload = audioop.byteswap(payload, _SAMPLE_WIDTH)
+            payload = _pcm.swap_byte_order(payload)
 
         if wire.channels == 2:
             return await self._deserialize_stereo(payload, target_rate)
@@ -559,21 +559,21 @@ class SiphonFrameSerializer(FrameSerializer):
             # Resample each leg on its own and re-interleave; resampling interleaved samples as
             # if they were one stream would smear the two speakers into each other.
             left = await self._input_resampler.resample(
-                audioop.tomono(payload, _SAMPLE_WIDTH, 1, 0), wire_rate, target_rate
+                _pcm.left_channel(payload), wire_rate, target_rate
             )
             right = await self._callee_resampler.resample(
-                audioop.tomono(payload, _SAMPLE_WIDTH, 0, 1), wire_rate, target_rate
+                _pcm.right_channel(payload), wire_rate, target_rate
             )
             if not left or not right:
                 return None
             return self._input_frame(interleave_stereo_audio(left, right), target_rate, 2)
 
         if mode == "callee":
-            mono = audioop.tomono(payload, _SAMPLE_WIDTH, 0, 1)
+            mono = _pcm.right_channel(payload)
         elif mode == "mix":
-            mono = audioop.tomono(payload, _SAMPLE_WIDTH, 0.5, 0.5)
+            mono = _pcm.mix_to_mono(payload)
         else:
-            mono = audioop.tomono(payload, _SAMPLE_WIDTH, 1, 0)
+            mono = _pcm.left_channel(payload)
 
         pcm = await self._input_resampler.resample(mono, wire_rate, target_rate)
         return self._input_frame(pcm, target_rate, 1)

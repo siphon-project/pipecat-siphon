@@ -43,6 +43,13 @@ All notable changes to this project are documented here. The format follows
   back is let go after 5 minutes. A consult is served with its own instructions, the waiting caller's
   number and the summary, and only `accept_transfer` and `decline_transfer`.
 
+### Fixed
+
+- **The serializer imports on Python 3.13.** It used `audioop` to fold, split, duplicate and
+  byte-swap channels, and 3.13 removed the module. Those four operations now run on the standard
+  library's `array` (`pipecat_siphon._pcm`); G.711 and resampling were already pipecat's. Output
+  is byte-identical, pinned by G.711 reference vectors and `audioop`-derived channel vectors.
+
 ## [0.6.0] - 2026-10-27
 
 ### Added

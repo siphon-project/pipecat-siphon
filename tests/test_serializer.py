@@ -273,6 +273,64 @@ async def test_a_mu_law_wire_is_decoded_to_linear_pcm() -> None:
 
 
 #
+# G.711 known answers
+#
+# ITU-T G.711 reference points, written out as literals. Decoding is a table lookup, so each
+# code word maps to exactly one linear value: mu-law 0xFF and 0x7F are the two zeros, 0x00 and 0x80
+# the extremes (-/+32124); A-law 0xD5 and 0x55 are the smallest steps (+/-8) and 0xAA / 0x2A the
+# extremes (+/-32256). The encode vectors come from CPython's ``audioop``, not from our own code.
+#
+
+ULAW_CODES = bytes([0xFF, 0x7F, 0x00, 0x80, 0xFE, 0x7E, 0x81, 0x01])
+ULAW_LINEAR = (0, 0, -32124, 32124, 8, -8, 31100, -31100)
+ALAW_CODES = bytes([0xD5, 0x55, 0xAA, 0x2A, 0xD4, 0x54, 0x80, 0x00])
+ALAW_LINEAR = (8, -8, 32256, -32256, 24, -24, 5504, -5504)
+
+ENCODE_INPUT = (0, -1, 1, 8, -8, 32767, -32768, 1000, -1000, 100, -100)
+ULAW_ENCODED = bytes.fromhex("ff7efffe7e8000ce4ef272")
+ALAW_ENCODED = bytes.fromhex("d555d5d555aa2afa7ad353")
+
+
+async def g711_serializer(encoding: Encoding) -> SiphonFrameSerializer:
+    media = MediaFormat(encoding=encoding, bit_depth=8)
+    start = encode_control(
+        StartData(stream_id="s", call_id="c", direction=Direction.DUPLEX, media=media)
+    )
+    return await make_serializer(start, audio_in_sample_rate=8000, audio_out_sample_rate=8000)
+
+
+@pytest.mark.parametrize(
+    ("encoding", "codes", "linear"),
+    [
+        (Encoding.PCMU, ULAW_CODES, ULAW_LINEAR),
+        (Encoding.PCMA, ALAW_CODES, ALAW_LINEAR),
+    ],
+)
+async def test_g711_uplink_decodes_the_itu_reference_points(
+    encoding: Encoding, codes: bytes, linear: tuple[int, ...]
+) -> None:
+    serializer = await g711_serializer(encoding)
+    frame = await serializer.deserialize(codes)
+    assert isinstance(frame, InputAudioRawFrame)
+    assert struct.unpack(f"<{len(codes)}h", frame.audio) == linear
+
+
+@pytest.mark.parametrize(
+    ("encoding", "expected"),
+    [(Encoding.PCMU, ULAW_ENCODED), (Encoding.PCMA, ALAW_ENCODED)],
+)
+async def test_g711_downlink_encodes_to_the_reference_code_words(
+    encoding: Encoding, expected: bytes
+) -> None:
+    serializer = await g711_serializer(encoding)
+    audio = struct.pack(f"<{len(ENCODE_INPUT)}h", *ENCODE_INPUT)
+    payload = await serializer.serialize(
+        OutputAudioRawFrame(audio=audio, sample_rate=8000, num_channels=1)
+    )
+    assert payload == expected
+
+
+#
 # Downlink audio (pipecat -> engine)
 #
 
