@@ -4025,7 +4025,8 @@ class DanglingWordUserTurnStopStrategy(BaseUserTurnStopStrategy):  # type: ignor
             # Before the speech timeout sees it, since this transcript may be what ends the turn.
             self._text = f"{self._text} {frame.text}".strip()
             self._text_language = str(frame.language) if frame.language else self._language
-        return await self._speech_timeout.process_frame(frame)
+        # pipecat leaves the speech timeout's return untyped; it is the same result this method declares.
+        return cast(ProcessFrameResult, await self._speech_timeout.process_frame(frame))
 
     async def _on_speech_timeout(
         self, _strategy: BaseUserTurnStopStrategy, params: UserTurnStoppedParams
