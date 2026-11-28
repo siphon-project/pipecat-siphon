@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/pipecat-siphon-reversed.png">
-    <img src="assets/pipecat-siphon.png" alt="SIPhon /pipecat" width="640">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/siphon-project/pipecat-siphon/main/assets/pipecat-siphon-reversed.png">
+    <img src="https://raw.githubusercontent.com/siphon-project/pipecat-siphon/main/assets/pipecat-siphon.png" alt="SIPhon /pipecat" width="640">
   </picture>
 </p>
 
