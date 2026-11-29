@@ -15,7 +15,7 @@ with Kokoro (voice `am_michael`); the bot speaks with `af_heart`.
 ## Run it
 
 Needs Docker with the NVIDIA Container Toolkit and a GPU with about 8 GB free (Ollama's
-`qwen2.5:7b` takes about 5 GB, Whisper `distil-medium.en` the rest).
+`qwen2.5:7b` takes about 5 GB, Whisper `distil-medium.en` and Kokoro the rest).
 
 ```bash
 cd integration/demo
@@ -33,11 +33,6 @@ about 40 seconds and leaves in `out/`:
 
 `docker compose down` stops everything; the `models` and `ollama` volumes keep the downloads.
 
-Kokoro runs on the CPU here. On a box with only a few cores, a long first sentence can take more
-than pipecat's 3 s `stop_frame_timeout_s` to produce audio, and the bot then logs `TTS context ...
-completed with no audio` and recreates the context when the audio arrives. Nothing is lost; the
-caller hears the whole reply.
-
 ## Without the Container Toolkit
 
 Replace the `deploy` reservation on `ollama` and `bot` with the host's driver libraries and device
@@ -52,6 +47,6 @@ own CUDA user-space libraries.
 |---|---|
 | `docker-compose.yaml` | The stack. Engine and proxy are the published release images. |
 | `proxy/` | siphon-sip config and the routing script: answer into the bot, BYE on `server_stopped`. |
-| `bot/Dockerfile` | The example with Whisper on CUDA and Kokoro. |
+| `bot/Dockerfile` | The example with Whisper and Kokoro on CUDA. |
 | `caller/` | SIPp scenario and `caller.py`, which speaks a line once the bot has gone quiet (or 1.6 s into a reply, to interrupt it) and records both directions. |
 | `caller/lines/` | The caller's lines and `script.json`, which says when each is spoken. |
