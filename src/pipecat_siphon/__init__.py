@@ -72,7 +72,7 @@ from pipecat_siphon.voice_session import (
     session_token_from,
 )
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 __all__ = [
     "Accept",
