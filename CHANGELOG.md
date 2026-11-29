@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A foundational example on local models.** `examples/voice_bot.py` is one file and a whole phone
+  bot: Whisper hears the caller, an Ollama model answers and Kokoro speaks, with the engine's VAD
+  taking turns. Its `end_call` tool hangs up through the call's signalling: the pipeline ends, the
+  serializer sends `stop`, and the routing script answers the engine's `server_stopped` with a BYE.
+  The model is told it cannot say goodbye itself, because a 7B model told only to call the tool
+  answered goodbye in text and never called it.
+- **A demo call in compose.** `integration/demo/` runs SIPp and a scripted caller through both
+  SIPhon engines into the example on a GPU, and writes the call to a WAV with the caller and the bot
+  on separate channels.
+
 ## [0.7.0] - 2026-11-29
 
 ### Added

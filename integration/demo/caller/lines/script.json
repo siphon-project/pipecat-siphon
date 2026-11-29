@@ -1,0 +1,5 @@
+[
+  {"mode": "after_quiet", "wav": "line1.wav", "text": "Hi! I'm planning a trip to Lisbon in April. What's the weather usually like?"},
+  {"mode": "barge_in", "wav": "line2.wav", "text": "Sorry, just the temperature, in one sentence please."},
+  {"mode": "after_quiet", "wav": "line3.wav", "text": "Perfect, that's all I needed. Thanks, bye!"}
+]
