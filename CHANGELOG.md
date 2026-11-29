@@ -17,6 +17,12 @@ All notable changes to this project are documented here. The format follows
 - **A demo call in compose.** `integration/demo/` runs SIPp and a scripted caller through both
   SIPhon engines into the example on a GPU, and writes the call to a WAV with the caller and the bot
   on separate channels.
+- **A session service of your own, documented and shown.** The README's brief section now
+  describes the brief and report routes as a contract anything beside siphon-sip can serve, not
+  only siphon-pbx, with the fields that are required and the ones that are optional, and covers
+  siphon-pbx's transfers and consults. `examples/session_service.py` is a complete one in a single
+  file, briefing the bot per call with what a stand-in account lookup knows about the caller, and
+  its test runs it against this package's client and the agent bot's prompt.
 
 ## [0.7.0] - 2026-11-29
 
