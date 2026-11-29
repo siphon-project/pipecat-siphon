@@ -46,7 +46,15 @@ EventListener = Callable[[Mapping[str, Any]], object]
 
 @dataclasses.dataclass(frozen=True)
 class CallOutcome:
-    """How a placed call went: the kind, and the SIP status and reason siphon gave, if any."""
+    """How a placed call went: the kind, and the SIP status and reason siphon gave, if any.
+
+    Parameters:
+        kind: How the placed call went.
+        code: SIP status code, if supplied.
+        response: SIP response text, if supplied.
+        reason: Reason supplied by siphon, if any.
+
+    """
 
     kind: OutcomeKind
     code: int | None = None
@@ -54,7 +62,12 @@ class CallOutcome:
     reason: str | None = None
 
     def __str__(self) -> str:
-        """Say it the way a log line wants it: `rejected 486 Busy Here`, `ended (bye)`."""
+        """Say it the way a log line wants it: `rejected 486 Busy Here`, `ended (bye)`.
+
+        Returns:
+            The outcome formatted for a log line.
+
+        """
         parts: list[str] = [self.kind]
         if self.code is not None:
             parts.append(str(self.code))
@@ -70,20 +83,40 @@ class ControlCall(Protocol):
 
     @property
     def channel_id(self) -> str:
-        """The channel id the call was placed under."""
+        """The channel id the call was placed under.
+
+        Returns:
+            The channel id the call was placed under.
+
+        """
         ...
 
     @property
     def sip_call_id(self) -> str | None:
-        """The placed leg's SIP Call-ID, which the engine's `start` envelope carries as `callId`."""
+        """The placed leg's SIP Call-ID, which the engine's `start` envelope carries as `callId`.
+
+        Returns:
+            The placed leg's SIP Call-ID, which the engine's `start` envelope carries as `callId`.
+
+        """
         ...
 
     async def next_event(self) -> Mapping[str, Any] | None:
-        """Return the next `{"kind", "payload"}` event on the channel, None once it ends."""
+        """Return the next `{"kind", "payload"}` event on the channel, None once it ends.
+
+        Returns:
+            The next `{"kind", "payload"}` event, or None once the channel ends.
+
+        """
         ...
 
     async def hangup(self) -> object:
-        """CANCEL the call while it rings, BYE it once answered."""
+        """CANCEL the call while it rings, BYE it once answered.
+
+        Returns:
+            The control implementation's hangup result.
+
+        """
         ...
 
 
@@ -101,7 +134,21 @@ class PlacingClient(Protocol):
         from_uri: str | None,
         timeout: int | None,
     ) -> ControlCall:
-        """Place a call under `channel` and resolve, once its INVITE is out, to its handle."""
+        """Place a call under `channel` and resolve, once its INVITE is out, to its handle.
+
+        Args:
+            channel: Channel id for the placed call.
+            to: Destination to call.
+            media: Whether to anchor the placed leg on the media engine.
+            profile: Control-plane profile to use.
+            ws_uri: WebSocket URI the engine dials.
+            from_uri: Caller URI supplied to the control plane.
+            timeout: Ring timeout in seconds.
+
+        Returns:
+            The placed call handle, once its INVITE is out.
+
+        """
         ...
 
 
@@ -111,6 +158,13 @@ def outcome_from_event(event: Mapping[str, Any]) -> CallOutcome | None:
     The kinds are read off the event's reason, not its SIP status. siphon reports the CANCEL's 487
     when a call rings out, so the status cannot tell a callee who declined from one who never
     picked up; the reason can. Malformed events are read as far as they go and never raise.
+
+    Args:
+        event: Control event to inspect.
+
+    Returns:
+        The call outcome, or None if the event says nothing about it.
+
     """
     kind = event.get("kind")
     payload = event.get("payload")
@@ -147,6 +201,13 @@ def with_placed_channel(ws_uri: str, channel: str) -> str:
     The rest is siphon's to expand -- `{call_id}` and its siblings -- so it is joined as text rather
     than re-encoded.
 
+    Args:
+        ws_uri: WebSocket URI the engine dials.
+        channel: Channel id for the placed call.
+
+    Returns:
+        The URI with `placed=<channel>` added.
+
     Raises:
         ValueError: If the URI already names a placed call.
 
@@ -174,6 +235,16 @@ class PlacedCall:
         """Reserve the call under `channel`. `release` drops it from its registry once it ends.
 
         `destination_label` is what the logs call the destination, `to` itself when not given.
+
+        Args:
+            channel: Channel id for the placed call.
+            to: Destination to call.
+            context: Context passed to whoever claims the dial-in.
+            dial_in_timeout_seconds: How long an answered call may wait for the engine
+                to reach the bot.
+            release: Callback that drops the channel from its registry once the call ends.
+            destination_label: Destination label used in logs; defaults to `to`.
+
         """
         self.channel = channel
         self.to = to
@@ -192,17 +263,32 @@ class PlacedCall:
 
     @property
     def call(self) -> ControlCall | None:
-        """The control handle, once `originate` has returned it."""
+        """The control handle, once `originate` has returned it.
+
+        Returns:
+            The control handle, once `originate` has returned it.
+
+        """
         return self._call
 
     @property
     def sip_call_id(self) -> str | None:
-        """The placed leg's SIP Call-ID, once known: the key a handed-over call is joined on too."""
+        """The placed leg's SIP Call-ID, once known: the key a handed-over call is joined on too.
+
+        Returns:
+            The placed leg's SIP Call-ID, once known: the key a handed-over call is joined on too.
+
+        """
         return self._call.sip_call_id if self._call is not None else None
 
     @property
     def outcome(self) -> CallOutcome | None:
-        """The latest outcome: the ending if there is one, else the answer, else None."""
+        """The latest outcome: the ending if there is one, else the answer, else None.
+
+        Returns:
+            The latest outcome: the ending if there is one, else the answer, else None.
+
+        """
         if self._ended.done():
             return self._ended.result()
         if self._answered.done():
@@ -210,11 +296,21 @@ class PlacedCall:
         return None
 
     async def answered(self) -> CallOutcome:
-        """Wait for the answer, or for whatever ended the call without one."""
+        """Wait for the answer, or for whatever ended the call without one.
+
+        Returns:
+            The answer outcome, or the outcome that ended the call without an answer.
+
+        """
         return await asyncio.shield(self._answered)
 
     async def ended(self) -> CallOutcome:
-        """Wait for the call to end, however it does."""
+        """Wait for the call to end, however it does.
+
+        Returns:
+            The ending outcome.
+
+        """
         return await asyncio.shield(self._ended)
 
     def mark_dialled_in(self) -> None:
@@ -325,6 +421,12 @@ class PlacedCalls:
         `ring_guard_seconds` is how long past its own ring timeout a call may go unreported by
         siphon. `dial_in_timeout_seconds` is how long an answered call may wait for the engine to
         reach the bot.
+
+        Args:
+            ring_guard_seconds: How long past siphon's own ring timeout a call may go unreported.
+            dial_in_timeout_seconds: How long an answered call may wait for the engine
+                to reach the bot.
+
         """
         self._ring_guard_seconds = ring_guard_seconds
         self._dial_in_timeout_seconds = dial_in_timeout_seconds
@@ -350,6 +452,20 @@ class PlacedCalls:
         travels with the call to whoever claims its dial-in. `on_event` sees every control event
         on the call, since this is the only reader of its stream. `destination_label` is what the
         logs call the destination instead of `to`, for a number that is somebody else's to see.
+
+        Args:
+            client: Client used to communicate with the control plane.
+            to: Destination to call.
+            ws_uri: WebSocket URI the engine dials.
+            from_uri: Caller URI supplied to the control plane.
+            profile: Control-plane profile to use.
+            ring_timeout: Siphon's ring timeout, in whole seconds.
+            context: Context passed to whoever claims the dial-in.
+            on_event: Listener called for every control event on the call.
+            destination_label: Destination label used in logs; defaults to `to`.
+
+        Returns:
+            The placed call, registered for its dial-in and followed for its outcome.
 
         Raises:
             ValueError: If `ring_timeout` is under one second (siphon reads 0 as "ring forever")
@@ -401,7 +517,15 @@ class PlacedCalls:
         return placed
 
     def claim(self, query: Mapping[str, str]) -> PlacedCall | None:
-        """Match a dial-in's query to the call it belongs to, once. None for anything else."""
+        """Match a dial-in's query to the call it belongs to, once. None for anything else.
+
+        Args:
+            query: Dial-in query parameters.
+
+        Returns:
+            The matching call, once only, or None for anything else.
+
+        """
         channel = query.get(QUERY_PARAMETER)
         if channel is None:
             return None
@@ -413,7 +537,12 @@ class PlacedCalls:
         return placed
 
     def pending(self) -> list[PlacedCall]:
-        """List the calls placed and neither dialled in for nor ended."""
+        """List the calls placed and neither dialled in for nor ended.
+
+        Returns:
+            Calls neither dialled in for nor ended.
+
+        """
         return list(self._pending.values())
 
     def _release(self, channel: str) -> None:

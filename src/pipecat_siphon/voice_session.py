@@ -65,7 +65,13 @@ whole class, so the token can never be a `.` or `..` path segment. A single node
 
 @dataclass(frozen=True)
 class BriefOption:
-    """One outcome a bot may report: the word to send, and what it covers (empty where obvious)."""
+    """One outcome a bot may report: the word to send, and what it covers (empty where obvious).
+
+    Parameters:
+        option: Option to report to the PBX.
+        means: What the option covers, empty where obvious.
+
+    """
 
     option: str
     means: str = ""
@@ -77,7 +83,16 @@ CONTEXT_VERSION = 1
 
 @dataclass(frozen=True)
 class ContextOrganisation:
-    """The organisation whose call it is. `external_ref` is the operator's own key for it."""
+    """The organisation whose call it is. `external_ref` is the operator's own key for it.
+
+    Parameters:
+        id: Identifier assigned by the PBX.
+        name: Organisation name.
+        time_zone: The organisation's time zone.
+        external_ref: The operator's own key for the organisation.
+        locale: The organisation's locale, if supplied.
+
+    """
 
     id: str
     name: str
@@ -92,6 +107,12 @@ class ContextCalled:
 
     `national` is that number as it is dialled in the organisation's own country (trunk prefix and
     national number), sent only when it is in that country. Absent from a PBX that predates it.
+
+    Parameters:
+        uri: Request URI as received.
+        number: Dialled number in E.164 format, where the PBX could make it.
+        national: Number in national format in the organisation's own country, if supplied.
+
     """
 
     uri: str
@@ -104,6 +125,13 @@ class ContextCaller:
     """Who is calling. A withheld caller (`privacy` "id") carries neither number nor name.
 
     `national` is the number as a caller in the organisation's own country knows it, when they are.
+
+    Parameters:
+        privacy: Whether the caller identity is withheld.
+        number: Phone number, if supplied.
+        national: Number in national format in the organisation's own country, if supplied.
+        display_name: Caller display name, if supplied.
+
     """
 
     privacy: Literal["none", "id"]
@@ -114,7 +142,13 @@ class ContextCaller:
 
 @dataclass(frozen=True)
 class ContextTrunk:
-    """The organisation's own trunk the call came over, when exactly one matched its source."""
+    """The organisation's own trunk the call came over, when exactly one matched its source.
+
+    Parameters:
+        id: Identifier assigned by the PBX.
+        name: Trunk name.
+
+    """
 
     id: str
     name: str
@@ -138,6 +172,12 @@ class TransferDestination:
     """Where a bot may hand the caller on: a name to choose, what it is for, and how.
 
     Never where it leads; the PBX keeps that.
+
+    Parameters:
+        name: Destination name the bot may choose.
+        description: What the transfer destination is for.
+        modes: Allowed transfer modes.
+
     """
 
     name: str
@@ -167,6 +207,12 @@ class TransferResult:
     """What came of a transfer request: the outcome, the PBX's reason, and its message on a refusal.
 
     `reason` is a verdict's own explanation, or a refusal's code (`warm_not_yet_supported`).
+
+    Parameters:
+        outcome: Outcome of the transfer request.
+        reason: A verdict's own explanation, or a refusal's code.
+        message: The PBX's message on a refusal.
+
     """
 
     outcome: TransferOutcome
@@ -175,7 +221,12 @@ class TransferResult:
 
     @property
     def completed(self) -> bool:
-        """Whether the caller has been put through, and is no longer with the bot."""
+        """Whether the caller has been put through, and is no longer with the bot.
+
+        Returns:
+            Whether the caller has been put through, and is no longer with the bot.
+
+        """
         return self.outcome == "completed"
 
 
@@ -219,6 +270,16 @@ def encode_transfer(
     """Encode a transfer request as the route's `TransferBody` reads it.
 
     One of destination and number, the mode, and the summary cut where the PBX would cut it.
+
+    Args:
+        destination: Destination name listed in the brief, or None when naming a number.
+        number: Number to transfer to, only when the brief allows it; otherwise None.
+        mode: Transfer mode to request.
+        summary: Summary of the call for the transfer destination.
+
+    Returns:
+        The transfer request encoded as UTF-8 JSON bytes.
+
     """
     document: dict[str, str] = (
         {"destination": destination} if destination is not None else {"number": number or ""}
@@ -233,6 +294,16 @@ class CallContext:
     """Whose call it is, as much as the bot's `context` setting in siphon-pbx lets it be told.
 
     `organisation` alone for a bot set to `organisation`; the rest too, where known, for `full`.
+
+    Parameters:
+        organisation: Organisation whose call it is.
+        called: Number dialled, where known.
+        caller: Caller identity, where known.
+        direction: Whether the call is inbound or outbound, where known.
+        trunk: Trunk matching the call source, where known.
+        destinations: The organisation's transfer destinations, narrowed to the voice block's.
+        any_number: Whether any number may be named as a transfer destination.
+
     """
 
     organisation: ContextOrganisation
@@ -258,6 +329,16 @@ class SessionBrief:
 
     `options` is advisory: the PBX checks a report against the block's own list and routes anything
     else out of the block's no-match port. Empty for an open conversation.
+
+    Parameters:
+        call_id: SIP/leg correlation id.
+        instructions: The voice block's instructions for the bot.
+        options: Advisory outcomes the bot may report; empty for an open conversation.
+        deadline_secs: How long the flow waits for a report, in seconds.
+        context: Call context, or None when absent, disabled, or unreadable.
+        kind: Whether the session serves a caller or consults a transfer destination.
+        summary: On a consult, what the caller's bot said the call is about.
+
     """
 
     call_id: str
@@ -275,7 +356,12 @@ class SessionBrief:
 
 @dataclass(frozen=True)
 class Chose:
-    """The caller asked for this option."""
+    """The caller asked for this option.
+
+    Parameters:
+        option: Option to report to the PBX.
+
+    """
 
     option: str
 
@@ -287,7 +373,12 @@ class Finished:
 
 @dataclass(frozen=True)
 class Failed:
-    """The bot cannot serve this call."""
+    """The bot cannot serve this call.
+
+    Parameters:
+        reason: Why the bot cannot serve the call.
+
+    """
 
     reason: str = ""
 
@@ -299,7 +390,12 @@ class Accept:
 
 @dataclass(frozen=True)
 class Decline:
-    """On a consult: the destination will not take the call. The caller's bot is told `reason`."""
+    """On a consult: the destination will not take the call. The caller's bot is told `reason`.
+
+    Parameters:
+        reason: Why the destination will not take the call, told to the caller's bot.
+
+    """
 
     reason: str = ""
 
@@ -405,6 +501,13 @@ def parse_context(value: Any) -> CallContext | None:
 
     Never raises. A malformed context drops the context and nothing else: the call is still served,
     with the bot's own configuration.
+
+    Args:
+        value: The brief's context value to parse.
+
+    Returns:
+        The context, or None if absent, malformed, or of another version.
+
     """
     if value is None:
         return None
@@ -465,6 +568,13 @@ def parse_brief(raw: bytes | str) -> SessionBrief | None:
 
     Fields this does not know (a PBX-hosted bot's `runtime`, anything added later) are ignored;
     a known field of the wrong shape makes the whole brief unreadable rather than half-read.
+
+    Args:
+        raw: Brief body received from the PBX.
+
+    Returns:
+        The brief, or None if the body is not a readable brief.
+
     """
     if len(raw) > MAX_BRIEF_BYTES:
         return None
@@ -516,6 +626,13 @@ def encode_report(report: Report) -> bytes:
 
     The option and reason are cut where the PBX would cut them, so what is logged here is what the
     PBX acts on.
+
+    Args:
+        report: Report to send to the PBX.
+
+    Returns:
+        The report encoded as UTF-8 JSON bytes.
+
     """
     document: dict[str, str]
     match report:
@@ -533,7 +650,15 @@ def encode_report(report: Report) -> bytes:
 
 
 def session_token_from(query: Mapping[str, str]) -> str | None:
-    """Return the dial-in query's session token, or None if there is none or it is not plain."""
+    """Return the dial-in query's session token, or None if there is none or it is not plain.
+
+    Args:
+        query: Dial-in query parameters.
+
+    Returns:
+        The session token, or None if absent or not plain.
+
+    """
     token = query.get(QUERY_PARAMETER)
     if token is None or _TOKEN.fullmatch(token) is None:
         return None
@@ -584,6 +709,12 @@ class VoiceSessionClient:
         `timeout_seconds` bounds a brief and a report; a transfer, which the PBX holds until its
         verdict, has `transfer_timeout_seconds`.
 
+        Args:
+            base_url: PBX URL: scheme and host, and a path prefix if it has one.
+            secret: The bot's bearer secret.
+            timeout_seconds: Timeout for fetching a brief and sending a report, in seconds.
+            transfer_timeout_seconds: Timeout for waiting for a transfer verdict, in seconds.
+
         Raises:
             ValueError: If `base_url` is not http(s) with a host, or `secret` is empty.
 
@@ -604,7 +735,15 @@ class VoiceSessionClient:
         return f"{self._base_url}/voice/sessions/{quote(token, safe='')}"
 
     async def fetch_brief(self, token: str) -> SessionBrief | None:
-        """Fetch the session's brief: None if the PBX refused, timed out, or sent something else."""
+        """Fetch the session's brief: None if the PBX refused, timed out, or sent something else.
+
+        Args:
+            token: Session token supplied by the dial-in.
+
+        Returns:
+            The brief, or None if the PBX refused, timed out, or sent something else.
+
+        """
         try:
             async with (
                 aiohttp.ClientSession(timeout=self._timeout) as session,
@@ -632,7 +771,16 @@ class VoiceSessionClient:
         return brief
 
     async def report(self, token: str, report: Report) -> bool:
-        """Send `report`. True only when the PBX took it for a call that was waiting for one."""
+        """Send `report`. True only when the PBX took it for a call that was waiting for one.
+
+        Args:
+            token: Session token supplied by the dial-in.
+            report: Report to send to the PBX.
+
+        Returns:
+            True only when the PBX took the report.
+
+        """
         try:
             async with (
                 aiohttp.ClientSession(timeout=self._timeout) as session,
@@ -674,6 +822,17 @@ class VoiceSessionClient:
         Exactly one of `destination` (a name the brief listed) and `number` (only when the brief
         says any number may be named). Every way this can go wrong reads as a `failed` result,
         so the bot always has something to tell the caller, who is still with it.
+
+        Args:
+            token: Session token supplied by the dial-in.
+            destination: Destination name listed in the brief, or None when naming a number.
+            number: Number to transfer to, only when the brief allows it; otherwise None.
+            mode: Transfer mode to request.
+            summary: Summary of the call for the transfer destination.
+
+        Returns:
+            The transfer verdict, including a failed result when the request cannot succeed.
+
         """
         if (destination is None) == (number is None):
             logger.error("a transfer names exactly one of a destination and a number")
@@ -717,7 +876,14 @@ class VoiceSession:
     """
 
     def __init__(self, client: VoiceSessionClient, token: str, brief: SessionBrief) -> None:
-        """Hold the session `token` names, already briefed with `brief`."""
+        """Hold the session `token` names, already briefed with `brief`.
+
+        Args:
+            client: Client used to fetch briefs and report to the PBX.
+            token: Session token supplied by the dial-in.
+            brief: The session's already fetched brief.
+
+        """
         self.brief = brief
         self._client = client
         self._token = token
@@ -727,21 +893,44 @@ class VoiceSession:
 
     @property
     def reported(self) -> Report | None:
-        """The report sent for this call, if one has been."""
+        """The report sent for this call, if one has been.
+
+        Returns:
+            The report sent for this call, if one has been.
+
+        """
         return self._reported
 
     @property
     def token(self) -> str:
-        """The session's token: what a dial-in names it by. Never logged."""
+        """The session's token: what a dial-in names it by. Never logged.
+
+        Returns:
+            The session's token: what a dial-in names it by. Never logged.
+
+        """
         return self._token
 
     @property
     def transferred(self) -> bool:
-        """Whether the caller was transferred, which ends the session: nothing is reported after."""
+        """Whether the caller was transferred, which ends the session: nothing is reported after.
+
+        Returns:
+            Whether the caller was transferred, which ends the session: nothing is reported after.
+
+        """
         return self._transferred
 
     async def report(self, report: Report) -> bool:
-        """Send `report` if nothing has been reported yet. True only when the PBX took it."""
+        """Send `report` if nothing has been reported yet. True only when the PBX took it.
+
+        Args:
+            report: Report to send to the PBX.
+
+        Returns:
+            True only when the PBX took the report.
+
+        """
         async with self._lock:
             if self._transferred:
                 logger.info(f"the caller was transferred; dropping {_describe(report)}")
@@ -767,6 +956,16 @@ class VoiceSession:
         Held under the same lock as a report, so a report and a transfer never race: one sent while
         the other waits for its answer would act on a call the first may already have moved on.
         A completed transfer ends the session on siphon-pbx's `transferred` port.
+
+        Args:
+            destination: Destination name listed in the brief, or None when naming a number.
+            number: Number to transfer to, only when the brief allows it; otherwise None.
+            mode: Transfer mode to request.
+            summary: Summary of the call for the transfer destination.
+
+        Returns:
+            The transfer verdict, including a failed result when the request cannot succeed.
+
         """
         async with self._lock:
             if self.brief.kind != "call":

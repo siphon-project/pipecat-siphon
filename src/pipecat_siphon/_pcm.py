@@ -21,12 +21,28 @@ def _samples(pcm: bytes) -> array[int]:
 
 
 def left_channel(pcm: bytes) -> bytes:
-    """Return channel 0 of interleaved stereo PCM as mono."""
+    """Return channel 0 of interleaved stereo PCM as mono.
+
+    Args:
+        pcm: 16-bit PCM audio in host byte order.
+
+    Returns:
+        Channel 0 as mono PCM.
+
+    """
     return _samples(pcm)[0::2].tobytes()
 
 
 def right_channel(pcm: bytes) -> bytes:
-    """Return channel 1 of interleaved stereo PCM as mono."""
+    """Return channel 1 of interleaved stereo PCM as mono.
+
+    Args:
+        pcm: 16-bit PCM audio in host byte order.
+
+    Returns:
+        Channel 1 as mono PCM.
+
+    """
     return _samples(pcm)[1::2].tobytes()
 
 
@@ -35,6 +51,13 @@ def mix_to_mono(pcm: bytes) -> bytes:
 
     The sum of two 16-bit samples cannot overflow a Python int, and the average of two values in
     range is itself in range, so no clipping is needed.
+
+    Args:
+        pcm: 16-bit PCM audio in host byte order.
+
+    Returns:
+        Mono PCM with the two channels averaged, flooring a half step.
+
     """
     samples = _samples(pcm)
     return array(
@@ -43,7 +66,15 @@ def mix_to_mono(pcm: bytes) -> bytes:
 
 
 def duplicate_to_stereo(pcm: bytes) -> bytes:
-    """Write mono PCM onto both channels of an interleaved stereo stream."""
+    """Write mono PCM onto both channels of an interleaved stereo stream.
+
+    Args:
+        pcm: 16-bit PCM audio in host byte order.
+
+    Returns:
+        Interleaved stereo PCM with the mono audio on both channels.
+
+    """
     mono = _samples(pcm)
     stereo = array("h", bytes(len(pcm) * 2))
     stereo[0::2] = mono
@@ -52,7 +83,15 @@ def duplicate_to_stereo(pcm: bytes) -> bytes:
 
 
 def swap_byte_order(pcm: bytes) -> bytes:
-    """Swap the two bytes of every sample, which converts between little and big endian."""
+    """Swap the two bytes of every sample, which converts between little and big endian.
+
+    Args:
+        pcm: 16-bit PCM audio in host byte order.
+
+    Returns:
+        PCM with the bytes of every sample swapped.
+
+    """
     samples = _samples(pcm)
     samples.byteswap()
     return samples.tobytes()
