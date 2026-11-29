@@ -1,0 +1,92 @@
+# One demo call, everything local: SIPp and a scripted RTP caller -> SIPhon SIP engine (siphon-sip)
+# -> SIPhon RTP engine (siphon-rtp) -> examples/voice_bot.py, with Whisper and the LLM on a GPU.
+#
+#   docker compose up -d --build
+#   docker compose exec ollama ollama pull qwen2.5:7b
+#   docker compose run --rm caller          # writes out/call.wav (caller left, bot right)
+#
+# The GPU is reserved through the NVIDIA Container Toolkit. See README.md for a host without it.
+name: pipecat-siphon-demo
+
+x-gpu: &gpu
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: all
+            capabilities: [gpu]
+
+services:
+  engine:
+    image: ghcr.io/siphon-project/siphon-rtp:0.15.2
+    # --relay-bind-ip: the engine must answer with an address the caller can reach on this network.
+    command: ["--control", "0.0.0.0:8080", "--relay-bind-ip", "203.0.113.10",
+              "--port-min", "30000", "--port-max", "30100"]
+    environment:
+      RUST_LOG: "info"
+    networks: { demo: { ipv4_address: 203.0.113.10 } }
+
+  proxy:
+    image: ghcr.io/siphon-project/siphon-sip:1.15.0
+    depends_on: [engine]
+    volumes:
+      - ./proxy/siphon.yaml:/etc/siphon/siphon.yaml:ro
+      - ./proxy:/demo/proxy:ro
+    environment:
+      SIPHON_SIP_ADDRESS: "203.0.113.20"
+      SIPHON_RTP_CONTROL: "203.0.113.10:8080"
+      BOT_WS_URI: "ws://203.0.113.30:9001/stream?call={call_id}"
+    networks: { demo: { ipv4_address: 203.0.113.20 } }
+
+  ollama:
+    image: ollama/ollama:latest
+    <<: *gpu
+    volumes:
+      - ollama:/root/.ollama
+    environment:
+      OLLAMA_KEEP_ALIVE: "-1"
+    networks: { demo: { ipv4_address: 203.0.113.35 } }
+
+  bot:
+    build:
+      context: ../..
+      dockerfile: integration/demo/bot/Dockerfile
+    image: pipecat-siphon-demo/bot:local
+    <<: *gpu
+    depends_on: [ollama]
+    volumes:
+      # Whisper and Kokoro download their models on the first call; keep them between runs.
+      - models:/root/.cache
+    environment:
+      OLLAMA_BASE_URL: "http://203.0.113.35:11434/v1"
+      OLLAMA_MODEL: "qwen2.5:7b"
+      WHISPER_DEVICE: "cuda"
+      WHISPER_MODEL: "distil-medium.en"
+      KOKORO_VOICE: "af_heart"
+    networks: { demo: { ipv4_address: 203.0.113.30 } }
+
+  # Started per call (`docker compose run --rm caller`), never left up.
+  caller:
+    build: ./caller
+    image: pipecat-siphon-demo/caller:local
+    profiles: [call]
+    volumes:
+      - ./caller/lines:/demo/lines:ro
+      - ./out:/demo/out
+    environment:
+      PROXY_ADDRESS: "203.0.113.20"
+      UAC_ADDRESS: "203.0.113.40"
+      HOST_UID: "${HOST_UID:-0}"
+      HOST_GID: "${HOST_GID:-0}"
+    networks: { demo: { ipv4_address: 203.0.113.40 } }
+
+volumes:
+  ollama: {}
+  models: {}
+
+# Not a range the integration harness uses, so the two can run side by side.
+networks:
+  demo:
+    driver: bridge
+    ipam: { config: [ { subnet: 203.0.113.0/24 } ] }

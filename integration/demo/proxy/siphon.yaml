@@ -1,0 +1,34 @@
+# siphon-sip for the demo call: answer into the bot, hang up when the bot ends the call.
+listen:
+  udp:
+    - "0.0.0.0:5060"
+domain:
+  local:
+    - "demo.example"
+advertised_address: "${SIPHON_SIP_ADDRESS}"
+script:
+  path: "/demo/proxy/route.py"
+admin:
+  listen: "0.0.0.0:8081"
+media:
+  backend: siphon-rtp
+  siphon_rtp:
+    address: "${SIPHON_RTP_CONTROL}"
+    timeout_ms: 4000
+  profiles:
+    demo:
+      offer: &demo_flags
+        transport_protocol: "RTP/AVP"
+        ice: "remove"
+        dtls: "off"
+        replace: ["origin"]
+        noise_suppression: false
+        echo_cancellation: false
+        ws_vad: true
+        ws_barge_in: true
+        ws_vad_hangover_ms: 500
+        ws_sample_rate: 16000
+      answer: *demo_flags
+log:
+  level: info
+  format: pretty

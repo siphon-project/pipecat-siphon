@@ -26,3 +26,6 @@ CLAUDE.md
 # Local overrides of a shipped config, which carry the provider's real host and credentials.
 *.local.yaml
 *.local.yml
+
+# The demo call writes its recording and SIPp logs here.
+integration/demo/out/

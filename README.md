@@ -338,6 +338,44 @@ All of these live on `SiphonFrameSerializer.InputParams`, which extends pipecat'
 | `stop_reason` | `"pipeline_ended"` | `reason` on the `stop` an `EndFrame`/`CancelFrame` produces when the frame has none. |
 | `event_name` | `"pipecat"` | `name` for an `event` built from an unnamed transport message. |
 
+## Foundational example
+
+[`examples/voice_bot.py`](examples/voice_bot.py) is one file and a complete phone bot: Whisper hears
+the caller, an Ollama model answers, Kokoro speaks, and nothing leaves the machine. Turn taking is
+the engine's VAD, so the pipeline has no VAD analyzer of its own.
+
+```bash
+uv add pipecat-siphon "pipecat-ai[kokoro,ollama,whisper,websocket]" uvicorn
+ollama pull qwen2.5:7b
+python examples/voice_bot.py --host 127.0.0.1 --port 9001
+```
+
+Point the engine at it with a profile that asks for 16 kHz on the WebSocket and turns its VAD on:
+
+```json
+{ "ws_uri": "ws://127.0.0.1:9001/stream", "ws_sample_rate": 16000, "ws_vad": true, "ws_barge_in": true }
+```
+
+To hear it without a phone, [`integration/demo/`](integration/demo/) runs the whole chain in compose
+on a GPU box: SIPp and a scripted caller, both SIPhon engines, Ollama and this bot. One command
+places a call and writes both sides to a WAV.
+
+### Hanging up
+
+The bot hangs up through the call's own signalling, not a provider API. Its `end_call` tool says
+goodbye and ends the pipeline; the serializer sends `stop`; the engine closes the bridge and reports
+`ws_bridge_ended` with reason `server_stopped`; and the routing script answers that with a BYE:
+
+```python
+@rtpengine.on_ws_bridge_ended
+async def bridge_ended(call_id, from_tag, stream_id, reason):
+    if reason == "server_stopped":
+        b2bua.terminate(call_id, "Normal Clearing")
+```
+
+That is [`integration/demo/proxy/route.py`](integration/demo/proxy/route.py). A caller who hangs up
+first ends the pipeline the other way round, through the `stop` the engine sends.
+
 ## Example
 
 `examples/echo_bot.py` is the minimum that proves the path: a WebSocket server, this serializer,

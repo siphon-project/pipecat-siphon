@@ -62,7 +62,12 @@ dev = [
     #
     # The same floor as the package's own: the example's newest needs (the `adapters.llm` schema
     # paths from 1.14, `report_user_turn_stopped` from 1.15) are older than it.
-    "pipecat-ai[anthropic,azure,cartesia,deepgram,elevenlabs,google,openai,soniox,websocket]>=1.16.0,<2",
+    #
+    # `kokoro`, `ollama` and `whisper` are the foundational example's (examples/voice_bot.py), which
+    # runs a call on local models only. Its tests import it and so need them, and they would skip
+    # rather than run without them. They pull faster-whisper and kokoro-onnx with their native
+    # wheels (ctranslate2, av, onnxruntime, espeakng-loader) into dev and CI, never into the wheel.
+    "pipecat-ai[anthropic,azure,cartesia,deepgram,elevenlabs,google,kokoro,ollama,openai,soniox,websocket,whisper]>=1.16.0,<2",
     # The ASGI server the example runs that fastapi app on. Same story: example-only, never
     # imported from src/, so the published wheel's dependencies are unchanged by either of these.
     "uvicorn>=0.32,<1",
@@ -106,6 +111,7 @@ ignore = ["D203", "D213"]
 "examples/*" = ["D100", "D103"]
 "integration/proxy/harness_script.py" = ["ANN", "D103"]
 "examples/quickstart/route.py" = ["ANN", "D103"]
+"integration/demo/proxy/route.py" = ["ANN", "D103"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -127,6 +133,7 @@ exclude = [
     "integration/proxy/harness_script\\.py",
     "integration/conversation/proxy/route\\.py",
     "examples/quickstart/route\\.py",
+    "integration/demo/proxy/route\\.py",
 ]
 
 [[tool.mypy.overrides]]
