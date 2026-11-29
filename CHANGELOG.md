@@ -43,8 +43,21 @@ All notable changes to this project are documented here. The format follows
   back is let go after 5 minutes. A consult is served with its own instructions, the waiting caller's
   number and the summary, and only `accept_transfer` and `decline_transfer`.
 
+### Changed
+
+- **pipecat 1.16 is the floor; tested with 1.17.0.** The serializer encodes G.711 through
+  `pipecat.audio.g711` and no longer passes the deprecated `clear_after_secs` to its resamplers, so
+  a pipeline on 1.16 or newer logs no deprecation warnings from it. The agent example moves to the
+  `pipecat.adapters.llm` schema paths and `report_user_turn_stopped`.
+- **An interruption resets the downlink resampler.** The tail of the speech being cut off no longer
+  leaks into the first frame of the next reply. This replaces `resampler_clear_after_secs`, which
+  pipecat 1.16 deprecated and no longer honours.
+
 ### Fixed
 
+- **A renegotiation that moves the wire rate no longer breaks audio on pipecat 1.16 or newer.**
+  Since 1.16 a stream resampler refuses a second pair of rates, so every frame after a `start` or
+  `media_renegotiate` at a new rate raised. The serializer now gives the new rate fresh resamplers.
 - **The serializer imports on Python 3.13.** It used `audioop` to fold, split, duplicate and
   byte-swap channels, and 3.13 removed the module. Those four operations now run on the standard
   library's `array` (`pipecat_siphon._pcm`); G.711 and resampling were already pipecat's. Output

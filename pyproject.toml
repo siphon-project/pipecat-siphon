@@ -24,7 +24,8 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "pipecat-ai>=1.8.0,<2",
+    # 1.16 for `pipecat.audio.g711` and the stream resampler bound to one pair of rates.
+    "pipecat-ai>=1.16.0,<2",
     # Already required by pipecat-ai at this range; named because voice_session imports it.
     "aiohttp>=3.11.12,<4",
 ]
@@ -59,10 +60,9 @@ dev = [
     # in the package's own dependencies because nothing under src/ imports any of this: the
     # published wheel still depends on `pipecat-ai` alone.
     #
-    # 1.12 rather than the package's own 1.8 floor, because the agent example uses the empty-user-turn
-    # recovery that arrived in it. The *package* still works on 1.8 and is still tested there -- see
-    # the floor job in the release workflow -- so a library user is not pushed forward by an example.
-    "pipecat-ai[anthropic,azure,cartesia,deepgram,elevenlabs,google,openai,soniox,websocket]>=1.12.0,<2",
+    # The same floor as the package's own: the example's newest needs (the `adapters.llm` schema
+    # paths from 1.14, `report_user_turn_stopped` from 1.15) are older than it.
+    "pipecat-ai[anthropic,azure,cartesia,deepgram,elevenlabs,google,openai,soniox,websocket]>=1.16.0,<2",
     # The ASGI server the example runs that fastapi app on. Same story: example-only, never
     # imported from src/, so the published wheel's dependencies are unchanged by either of these.
     "uvicorn>=0.32,<1",

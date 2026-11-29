@@ -153,8 +153,8 @@ import uvicorn
 import yaml  # type: ignore[import-untyped]
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from loguru import logger
-from pipecat.adapters.schemas.function_schema import FunctionSchema
-from pipecat.adapters.schemas.tools_schema import ToolsSchema
+from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
+from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
@@ -4039,7 +4039,7 @@ class DanglingWordUserTurnStopStrategy(BaseUserTurnStopStrategy):  # type: ignor
                 )
             return
         await self._cancel_hold()
-        await self.trigger_user_turn_stopped(
+        await self.report_user_turn_stopped(
             enable_user_speaking_frames=params.enable_user_speaking_frames
         )
 
@@ -4048,9 +4048,7 @@ class DanglingWordUserTurnStopStrategy(BaseUserTurnStopStrategy):  # type: ignor
         await asyncio.sleep(self._hold_seconds)
         # Cleared first: ending the turn forgets the hold, and must not cancel this task.
         self._hold = None
-        await self.trigger_user_turn_stopped(
-            enable_user_speaking_frames=enable_user_speaking_frames
-        )
+        await self.report_user_turn_stopped(enable_user_speaking_frames=enable_user_speaking_frames)
 
     async def _cancel_hold(self) -> None:
         """Drop a pending hold, if there is one."""

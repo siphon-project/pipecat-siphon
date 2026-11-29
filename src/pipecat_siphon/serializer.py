@@ -7,15 +7,9 @@ from collections import deque
 from typing import Any, Literal
 
 from loguru import logger
+from pipecat.audio import g711
 from pipecat.audio.dtmf.types import KeypadEntry
-from pipecat.audio.utils import (
-    alaw_to_pcm,
-    create_stream_resampler,
-    interleave_stereo_audio,
-    pcm_to_alaw,
-    pcm_to_ulaw,
-    ulaw_to_pcm,
-)
+from pipecat.audio.utils import create_stream_resampler, interleave_stereo_audio
 from pipecat.frames.frames import (
     AudioRawFrame,
     BotStoppedSpeakingFrame,
@@ -186,17 +180,11 @@ class SiphonFrameSerializer(FrameSerializer):
         self._pipeline_in_sample_rate = 0
         self._pipeline_out_sample_rate = 0
 
-        self._input_resampler = create_stream_resampler(
-            clear_after_secs=self._params.resampler_clear_after_secs
-        )
+        self._input_resampler = create_stream_resampler()
         # A stereo uplink carries two independent speakers; each channel needs its own
         # streaming resampler so their filter histories never mix.
-        self._callee_resampler = create_stream_resampler(
-            clear_after_secs=self._params.resampler_clear_after_secs
-        )
-        self._output_resampler = create_stream_resampler(
-            clear_after_secs=self._params.resampler_clear_after_secs
-        )
+        self._callee_resampler = create_stream_resampler()
+        self._output_resampler = create_stream_resampler()
         # deserialize() can only hand the transport one frame per WebSocket message, so a
         # message that means two things (a turn start *and* an interruption) parks the tail
         # here. The engine's takeover ticker emits a binary frame every ptime, so the queue
@@ -286,6 +274,9 @@ class SiphonFrameSerializer(FrameSerializer):
             reason = getattr(frame, "reason", None) or self._params.stop_reason
             return self._control(StopData(stream_id="", reason=str(reason)))
         if isinstance(frame, InterruptionFrame):
+            # The filter still holds the tail of the speech being cut off; a fresh resampler
+            # keeps it from leaking into the first frame of the next reply.
+            self._output_resampler = create_stream_resampler()
             return self._control(
                 ClearData(stream_id="", play_id=None, reason=self._params.clear_reason)
             )
@@ -342,18 +333,11 @@ class SiphonFrameSerializer(FrameSerializer):
             return None
 
         wire = self._media
+        payload = await self._output_resampler.resample(pcm, frame.sample_rate, wire.sample_rate)
         if wire.encoding is Encoding.PCMU:
-            payload = await pcm_to_ulaw(
-                pcm, frame.sample_rate, wire.sample_rate, self._output_resampler
-            )
+            payload = g711.pcm_to_ulaw(payload)
         elif wire.encoding is Encoding.PCMA:
-            payload = await pcm_to_alaw(
-                pcm, frame.sample_rate, wire.sample_rate, self._output_resampler
-            )
-        else:
-            payload = await self._output_resampler.resample(
-                pcm, frame.sample_rate, wire.sample_rate
-            )
+            payload = g711.pcm_to_alaw(payload)
 
         if not payload:
             return None
@@ -432,7 +416,7 @@ class SiphonFrameSerializer(FrameSerializer):
         self._call_id = message.call_id
         self._direction = message.direction
         self._tracks = message.tracks
-        self._media = message.media
+        self._replace_media(message.media)
         logger.info(
             f"{self}: stream {message.stream_id} on call {message.call_id}, "
             f"{message.direction.value}, {message.media.encoding.value} "
@@ -445,7 +429,7 @@ class SiphonFrameSerializer(FrameSerializer):
 
     def _handle_renegotiate(self, message: RenegotiateData) -> list[Frame]:
         previous = self._media
-        self._media = message.media
+        self._replace_media(message.media)
         logger.info(
             f"{self}: wire format renegotiated from {previous.encoding.value} "
             f"{previous.sample_rate} Hz to {message.media.encoding.value} "
@@ -453,6 +437,18 @@ class SiphonFrameSerializer(FrameSerializer):
         )
         self._log_rate_reconciliation()
         return []
+
+    def _replace_media(self, media: MediaFormat) -> None:
+        """Put a new wire format in force, with fresh resamplers if its rate moved.
+
+        A stream resampler is bound to the first pair of rates it sees and refuses any other
+        (pipecat 1.16), so carrying one across a rate change would fail every frame after it.
+        """
+        if media.sample_rate != self._media.sample_rate:
+            self._input_resampler = create_stream_resampler()
+            self._callee_resampler = create_stream_resampler()
+            self._output_resampler = create_stream_resampler()
+        self._media = media
 
     def _handle_speech_started(self) -> list[Frame]:
         mode = self._params.speech_frames
@@ -516,10 +512,14 @@ class SiphonFrameSerializer(FrameSerializer):
         target_rate = self._pipeline_in_sample_rate or wire.sample_rate
 
         if wire.encoding is Encoding.PCMU:
-            pcm = await ulaw_to_pcm(payload, wire.sample_rate, target_rate, self._input_resampler)
+            pcm = await self._input_resampler.resample(
+                g711.ulaw_to_pcm(payload), wire.sample_rate, target_rate
+            )
             return self._input_frame(pcm, target_rate, 1)
         if wire.encoding is Encoding.PCMA:
-            pcm = await alaw_to_pcm(payload, wire.sample_rate, target_rate, self._input_resampler)
+            pcm = await self._input_resampler.resample(
+                g711.alaw_to_pcm(payload), wire.sample_rate, target_rate
+            )
             return self._input_frame(pcm, target_rate, 1)
 
         if len(payload) % _SAMPLE_WIDTH:
