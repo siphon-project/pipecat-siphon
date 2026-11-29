@@ -33,6 +33,11 @@ about 40 seconds and leaves in `out/`:
 
 `docker compose down` stops everything; the `models` and `ollama` volumes keep the downloads.
 
+Kokoro runs on the CPU here. On a box with only a few cores, a long first sentence can take more
+than pipecat's 3 s `stop_frame_timeout_s` to produce audio, and the bot then logs `TTS context ...
+completed with no audio` and recreates the context when the audio arrives. Nothing is lost; the
+caller hears the whole reply.
+
 ## Without the Container Toolkit
 
 Replace the `deploy` reservation on `ollama` and `bot` with the host's driver libraries and device
