@@ -82,18 +82,19 @@ class SiphonFrameSerializer(FrameSerializer):
     selects it with ``ws_sample_rate`` / ``ws_tee_sample_rate``), so this serializer resamples
     between it and the pipeline's own rates whenever they differ.
 
-    Example::
+    Examples:
+        Configure speech frames::
 
-        serializer = SiphonFrameSerializer(
-            params=SiphonFrameSerializer.InputParams(speech_frames="vad"),
-        )
+            serializer = SiphonFrameSerializer(
+                params=SiphonFrameSerializer.InputParams(speech_frames="vad"),
+            )
+
     """
 
     class InputParams(FrameSerializer.InputParams):
         """Configuration parameters for :class:`SiphonFrameSerializer`.
 
-        Parameters
-        ----------
+        Parameters:
             sample_rate: Optional override for the pipeline input sample rate. Defaults to the
                 ``audio_in_sample_rate`` the pipeline hands to ``setup()``.
             wire_sample_rate: Wire rate assumed before the engine's ``start`` envelope arrives.
@@ -194,32 +195,62 @@ class SiphonFrameSerializer(FrameSerializer):
 
     @property
     def stream_id(self) -> str | None:
-        """Return the stream id the engine assigned, once ``start`` has been seen."""
+        """Return the stream id the engine assigned, once ``start`` has been seen.
+
+        Returns:
+            The stream id the engine assigned, once ``start`` has been seen.
+
+        """
         return self._stream_id
 
     @property
     def call_id(self) -> str | None:
-        """Return the SIP/leg correlation id, once ``start`` has been seen."""
+        """Return the SIP/leg correlation id, once ``start`` has been seen.
+
+        Returns:
+            The SIP/leg correlation id, once ``start`` has been seen.
+
+        """
         return self._call_id
 
     @property
     def media_format(self) -> MediaFormat:
-        """Return the negotiated wire format currently in force."""
+        """Return the negotiated wire format currently in force.
+
+        Returns:
+            The negotiated wire format currently in force.
+
+        """
         return self._media
 
     @property
     def wire_sample_rate(self) -> int:
-        """Return the authoritative negotiated wire sample rate in Hz."""
+        """Return the authoritative negotiated wire sample rate in Hz.
+
+        Returns:
+            The authoritative negotiated wire sample rate in Hz.
+
+        """
         return self._media.sample_rate
 
     @property
     def direction(self) -> Direction:
-        """Return the stream direction the engine announced."""
+        """Return the stream direction the engine announced.
+
+        Returns:
+            The stream direction the engine announced.
+
+        """
         return self._direction
 
     @property
     def tracks(self) -> tuple[str, ...]:
-        """Return the informational track labels the engine announced."""
+        """Return the informational track labels the engine announced.
+
+        Returns:
+            The informational track labels the engine announced.
+
+        """
         return self._tracks
 
     # `FrameSerializer.setup(setup)` already narrows `BaseObject.setup(task_manager)` in pipecat

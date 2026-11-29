@@ -106,6 +106,10 @@ src = ["src", "tests", "examples", "integration"]
 select = ["E", "F", "I", "W", "UP", "B", "C4", "SIM", "RUF", "D"]
 ignore = ["D203", "D213"]
 
+# pipecat's docstring conventions are Google style, with `Parameters:` for model fields.
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["D100", "D101", "D102", "D103", "D104"]
 "examples/*" = ["D100", "D103"]
