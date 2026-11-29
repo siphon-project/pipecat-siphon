@@ -135,6 +135,62 @@ async def test_media_renegotiate_moves_the_wire_rate_mid_stream() -> None:
     assert serializer.wire_sample_rate == 24000
 
 
+async def test_audio_keeps_flowing_both_ways_across_a_wire_rate_renegotiation() -> None:
+    # Pipecat 1.16 made a stream resampler refuse a second rate pair, so a renegotiation that
+    # moves the wire rate must hand the new rates fresh resamplers rather than reuse the old ones.
+    serializer = await make_serializer(wire.START_8K)
+    uplink_8k = bytes(160)  # 20 ms of PCMU at 8 kHz
+    downlink = OutputAudioRawFrame(
+        audio=tone(480, sample_rate=PIPELINE_OUT_RATE),
+        sample_rate=PIPELINE_OUT_RATE,
+        num_channels=1,
+    )
+    for _ in range(10):
+        await serializer.deserialize(uplink_8k)
+        await serializer.serialize(downlink)
+
+    assert await serializer.deserialize(wire.MEDIA_RENEGOTIATE) is None
+    assert serializer.media_format.encoding is Encoding.L16
+
+    uplink_24k = tone(480, sample_rate=24000)
+    produced_in = 0
+    produced_out = 0
+    for _ in range(50):
+        frame = await serializer.deserialize(uplink_24k)
+        if isinstance(frame, InputAudioRawFrame):
+            assert frame.sample_rate == PIPELINE_IN_RATE
+            produced_in += len(frame.audio)
+        payload = await serializer.serialize(downlink)
+        if payload is not None:
+            assert isinstance(payload, bytes)
+            produced_out += len(payload)
+    assert produced_in > 0
+    assert produced_out > 0
+
+
+async def test_an_interruption_drops_the_tail_the_downlink_resampler_was_holding() -> None:
+    # The tone fills the 24 kHz -> 16 kHz filter; after a barge-in the next reply starts with
+    # silence, and none of the cut-off speech may leak into it.
+    serializer = await make_serializer(wire.START_16K)
+    speech = OutputAudioRawFrame(
+        audio=tone(480, sample_rate=PIPELINE_OUT_RATE),
+        sample_rate=PIPELINE_OUT_RATE,
+        num_channels=1,
+    )
+    for _ in range(20):
+        await serializer.serialize(speech)
+
+    await serializer.serialize(InterruptionFrame())
+
+    silence = OutputAudioRawFrame(audio=bytes(960), sample_rate=PIPELINE_OUT_RATE, num_channels=1)
+    after = b""
+    for _ in range(20):
+        payload = await serializer.serialize(silence)
+        if isinstance(payload, bytes):
+            after += payload
+    assert after == bytes(len(after))
+
+
 async def test_a_tee_start_reports_send_only_stereo_with_track_labels() -> None:
     serializer = await make_serializer(wire.START_TEE_STEREO)
     assert serializer.direction is Direction.SEND

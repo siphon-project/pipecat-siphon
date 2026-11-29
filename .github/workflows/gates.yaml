@@ -45,13 +45,12 @@ jobs:
         run: pytest -q
 
   # ── The package's own pipecat floor ───────────────────────────────────────────────────────
-  # The job above installs `[dev]`, which asks for pipecat 1.12 because the *agent example* uses
-  # the empty-user-turn recovery that arrived in it. The published wheel asks only for 1.8, and a
-  # claim nothing exercises is a claim that quietly stops being true — so the serializer's own
+  # The job above resolves `[dev]` to the newest pipecat. The published wheel asks only for 1.16,
+  # and a claim nothing exercises is a claim that quietly stops being true — so the package's own
   # tests run against that floor, with only the extra it needs and none of the example's.
   #
-  # Just the three package test files: the example and the harness are what want 1.12, and pulling
-  # them in here would test the wrong thing and fail at import.
+  # Just the package test files: the example pulls every provider's extra, which would test the
+  # wrong thing here.
   floor:
     name: Package at its pipecat floor
     runs-on: ubuntu-latest
@@ -63,7 +62,7 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - name: Install the package at its declared pipecat floor
-        run: pip install -e . "pipecat-ai[websocket]==1.8.1" pytest pytest-asyncio websockets
+        run: pip install -e . "pipecat-ai[websocket]==1.16.0" pytest pytest-asyncio websockets
       - name: Test the package only
         run: pytest -q tests/test_protocol.py tests/test_serializer.py tests/test_end_to_end.py tests/test_outbound.py tests/test_voice_session.py
 

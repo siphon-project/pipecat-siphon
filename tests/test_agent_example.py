@@ -1780,7 +1780,7 @@ class TestPinnedSampling:
     def test_the_local_model_is_asked_with_the_pinned_temperature_and_seed(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from pipecat.adapters.services.open_ai_adapter import OpenAILLMInvocationParams
+        from pipecat.adapters.llm.services.open_ai_adapter import OpenAILLMInvocationParams
         from pipecat.services.openai.llm import OpenAILLMService
 
         import agent_bot
@@ -1800,7 +1800,7 @@ class TestPinnedSampling:
 
     def test_unpinned_sampling_is_not_sent(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from openai import NOT_GIVEN
-        from pipecat.adapters.services.open_ai_adapter import OpenAILLMInvocationParams
+        from pipecat.adapters.llm.services.open_ai_adapter import OpenAILLMInvocationParams
         from pipecat.services.openai.llm import OpenAILLMService
 
         import agent_bot
@@ -5598,7 +5598,7 @@ class TestGeminiLiveBuilds:
     def test_the_service_carries_model_voice_language_prompt_and_tools(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from pipecat.adapters.schemas.function_schema import FunctionSchema
+        from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
         from pipecat.services.google.gemini_live.llm import GeminiLiveLLMService
 
         import agent_bot
@@ -5616,7 +5616,7 @@ class TestGeminiLiveBuilds:
         assert settings.system_instruction.startswith("You are a voice assistant")
         # On the constructor, not the context: tools arriving on the context make the service
         # reconnect before it can greet the caller.
-        from pipecat.adapters.schemas.tools_schema import ToolsSchema
+        from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 
         tools_from_init = service._tools_from_init
         assert isinstance(tools_from_init, ToolsSchema)
@@ -5675,8 +5675,8 @@ class TestOpenAIRealtimeBuilds:
     def test_the_session_carries_model_voice_prompt_tools_and_a_transcript(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from pipecat.adapters.schemas.function_schema import FunctionSchema
-        from pipecat.adapters.schemas.tools_schema import ToolsSchema
+        from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
+        from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
         from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
 
         import agent_bot
