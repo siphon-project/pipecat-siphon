@@ -28,6 +28,16 @@ and point the engine at it in the offer profile::
     {"ws_uri": "ws://127.0.0.1:9001/stream", "ws_sample_rate": 16000, "ws_vad": true,
      "ws_barge_in": true}
 
+Kokoro runs on the CPU build of onnxruntime that pipecat's ``kokoro`` extra installs. To run it on
+an NVIDIA GPU, replace that build (both install the same module, so remove the CPU one first)::
+
+    uv pip uninstall onnxruntime
+    uv pip install "onnxruntime-gpu[cuda]==1.26.0"
+    export ONNX_PROVIDER=CUDAExecutionProvider
+
+1.26.0 is the last build on CUDA 12, the CUDA major Whisper's engine (ctranslate2) needs, so the
+two share one cuBLAS and cuDNN. ``integration/demo/bot/Dockerfile`` does exactly this.
+
 Environment:
 
 - ``OLLAMA_BASE_URL``: the Ollama OpenAI-compatible endpoint (``http://localhost:11434/v1``).
