@@ -10,6 +10,13 @@
 A [pipecat](https://github.com/pipecat-ai/pipecat) frame serializer for the media WebSocket
 protocol of the **SIPhon RTP engine (siphon-rtp)**.
 
+One unedited call into [`examples/voice_bot.py`](examples/voice_bot.py), with the SIP and media
+overlay built from its capture. The caller talks over the bot once, and the bot hangs up by itself:
+
+https://github.com/user-attachments/assets/e229f367-385d-4ba0-9d1b-89fbb102cc4a
+
+Also [on YouTube](https://youtu.be/WqYejIBjEdY).
+
 The SIPhon RTP engine is a media engine that can bridge a call leg's audio to an external WebSocket server:
 it decodes RTP to linear PCM, streams it up, and encodes PCM coming back down into RTP toward the
 caller. Your bot never touches RTP, jitter buffers, or codecs. This package is the small adapter
