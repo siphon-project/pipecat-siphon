@@ -16,6 +16,7 @@ from loguru import logger
 from fake_pbx import FakePbx
 from pbx_fixtures import (
     BRIEF_CONSULT,
+    BRIEF_CONTEXT_ASSERTED,
     BRIEF_CONTEXT_DESTINATIONS,
     BRIEF_CONTEXT_FULL,
     BRIEF_CONTEXT_NATIONAL,
@@ -214,6 +215,36 @@ class TestCallContext:
         assert brief is not None
         assert brief.context is not None
         assert brief.context.caller == ContextCaller(privacy="id")
+
+    def test_an_asserted_number_beside_the_from_number(self) -> None:
+        brief = parse_brief(BRIEF_CONTEXT_ASSERTED)
+        assert brief is not None
+        assert brief.context is not None
+        assert brief.context.caller == ContextCaller(
+            privacy="none", number="+15550199", display_name="Test Caller", asserted="+15550142"
+        )
+
+    def test_a_call_with_no_asserted_number_reads_as_none(self) -> None:
+        brief = parse_brief(BRIEF_CONTEXT_FULL)
+        assert brief is not None
+        assert brief.context is not None
+        assert brief.context.caller is not None
+        assert brief.context.caller.asserted is None
+
+    def test_a_withheld_caller_keeps_no_asserted_number_either(self) -> None:
+        document = json.loads(BRIEF_CONTEXT_ASSERTED)
+        document["context"]["caller"]["privacy"] = "id"
+        brief = parse_brief(json.dumps(document).encode())
+        assert brief is not None
+        assert brief.context is not None
+        assert brief.context.caller == ContextCaller(privacy="id")
+
+    def test_an_asserted_number_that_is_not_text_drops_the_context(self) -> None:
+        document = json.loads(BRIEF_CONTEXT_ASSERTED)
+        document["context"]["caller"]["asserted"] = 15550142
+        brief = parse_brief(json.dumps(document).encode())
+        assert brief is not None
+        assert brief.context is None
 
     @pytest.mark.parametrize("part", ["called", "caller"])
     def test_a_national_form_that_is_not_text_drops_the_context(self, part: str) -> None:

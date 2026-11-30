@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The caller the network asserted.** `ContextCaller.asserted` reads `context.caller.asserted`
+  from the brief: the number the network vouches for on a call handed over by an S-CSCF, beside
+  `number`, which is the From the caller writes. Absent reads as `None`, a non-text value drops
+  the context like any other malformed field, and a withheld caller carries none.
+
 ## [0.7.1] - 2026-11-30
 
 ### Added
