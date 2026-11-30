@@ -59,18 +59,19 @@ BRIEF_CONTEXT_NATIONAL = (
     b'"direction":"inbound"}}'
 )
 
-# A bot set to `full` on a call an S-CSCF handed over on ISC: `caller.asserted` is the number the
-# network vouches for, beside `number`, which is the From the caller writes (siphon-pbx #376; field
-# order from `CallerContext`, where `asserted` follows `display_name` and precedes `privacy`).
+# A call an S-CSCF handed over on ISC, so the network asserted who is calling beside the From the
+# caller wrote. The `context` is the bytes siphon-pbx 466f980's `CallContext` serializer emitted
+# (`crates/siphon-pbx-core/src/call_context.rs`, `build(BotContext::Full, ..)` with no trunk, as on
+# ISC), inside the same `SessionBrief` envelope as the briefs above.
 BRIEF_CONTEXT_ASSERTED = (
-    b'{"call_id":"b2b-00000000000000a1@example.invalid",'
-    b'"instructions":"Ask what the caller wants.","options":[],"deadline_secs":30,'
-    b'"context":{"version":1,"organisation":{"id":"00000000-0000-4000-8000-00000000000a",'
-    b'"external_ref":"CUST-0042","name":"Example Office","time_zone":"Europe/Amsterdam",'
-    b'"locale":"nl"},"called":{"number":"+15550100",'
-    b'"uri":"sip:+15550100@pbx.example.invalid;user=phone"},"caller":{"number":"+15550199",'
-    b'"display_name":"Test Caller","asserted":"+15550142","privacy":"none"},'
-    b'"direction":"inbound"}}'
+    b'{"call_id":"b2b-00000000000000a1@example.invalid","instructions":"Ask what the caller wants.'
+    b'","options":[],"deadline_secs":30,"context":{"version":1,"organisation":{"id":"11111111-1111'
+    b'-4111-8111-111111111111","external_ref":"CUST-0042","name":"Example Office","time_zone":"Eur'
+    b'ope/Amsterdam","locale":"nl"},"called":{"number":"+15550100","uri":"sip:+15550100@pbx.exampl'
+    b'e.invalid;user=phone"},"caller":{"number":"+15550199","display_name":"Test Caller","asserted'
+    b'":"+15550142","privacy":"none"},"direction":"inbound","destinations":[{"name":"support","des'
+    b'cription":"Problems with something already bought","modes":["cold","refer"]}],"any_number":f'
+    b"alse}}"
 )
 
 # A bot set to `organisation` whose organisation lists transfer destinations (siphon-pbx #277):

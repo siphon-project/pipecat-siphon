@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-11-30
+
 ### Added
 
 - **The caller the network asserted.** `ContextCaller.asserted` reads `context.caller.asserted`
