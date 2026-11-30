@@ -59,6 +59,20 @@ BRIEF_CONTEXT_NATIONAL = (
     b'"direction":"inbound"}}'
 )
 
+# A bot set to `full` on a call an S-CSCF handed over on ISC: `caller.asserted` is the number the
+# network vouches for, beside `number`, which is the From the caller writes (siphon-pbx #376; field
+# order from `CallerContext`, where `asserted` follows `display_name` and precedes `privacy`).
+BRIEF_CONTEXT_ASSERTED = (
+    b'{"call_id":"b2b-00000000000000a1@example.invalid",'
+    b'"instructions":"Ask what the caller wants.","options":[],"deadline_secs":30,'
+    b'"context":{"version":1,"organisation":{"id":"00000000-0000-4000-8000-00000000000a",'
+    b'"external_ref":"CUST-0042","name":"Example Office","time_zone":"Europe/Amsterdam",'
+    b'"locale":"nl"},"called":{"number":"+15550100",'
+    b'"uri":"sip:+15550100@pbx.example.invalid;user=phone"},"caller":{"number":"+15550199",'
+    b'"display_name":"Test Caller","asserted":"+15550142","privacy":"none"},'
+    b'"direction":"inbound"}}'
+)
+
 # A bot set to `organisation` whose organisation lists transfer destinations (siphon-pbx #277):
 # each by name, description and modes, never where it leads, and whether any number may be named.
 # Field order from `CallContext` and `BriefDestination`; `destinations` and `any_number` come last.

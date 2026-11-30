@@ -126,11 +126,18 @@ class ContextCaller:
 
     `national` is the number as a caller in the organisation's own country knows it, when they are.
 
+    `asserted` is the number the network vouches for, where it does: siphon-pbx sends it only on a
+    call an S-CSCF handed over on ISC (the first `P-Asserted-Identity` entry), and never for a
+    withheld caller. `number` is the From, which the caller writes, so a bot that admits callers by
+    identity goes by `asserted` and not by `number`. A withheld caller carries no `asserted` here
+    either, even from a PBX that sent one.
+
     Parameters:
         privacy: Whether the caller identity is withheld.
         number: Phone number, if supplied.
         national: Number in national format in the organisation's own country, if supplied.
         display_name: Caller display name, if supplied.
+        asserted: Number the network asserted for the caller, if it did.
 
     """
 
@@ -138,6 +145,7 @@ class ContextCaller:
     number: str | None = None
     national: str | None = None
     display_name: str | None = None
+    asserted: str | None = None
 
 
 @dataclass(frozen=True)
@@ -442,12 +450,17 @@ def _caller_from(document: Mapping[str, Any]) -> ContextCaller:
     number = _optional_text(document, "number")
     national = _optional_text(document, "national")
     display_name = _optional_text(document, "display_name")
+    asserted = _optional_text(document, "asserted")
     if document.get("privacy") != "none":
         # Withheld, or a privacy this does not know: read as withheld either way, and whatever came
         # with it is not kept. The PBX never undoes a caller's withholding, and neither does this.
         return ContextCaller(privacy="id")
     return ContextCaller(
-        privacy="none", number=number, national=national, display_name=display_name
+        privacy="none",
+        number=number,
+        national=national,
+        display_name=display_name,
+        asserted=asserted,
     )
 
 
