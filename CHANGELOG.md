@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-11-30
+
 ### Added
 
 - **A foundational example on local models.** `examples/voice_bot.py` is one file and a whole phone
@@ -23,6 +25,12 @@ All notable changes to this project are documented here. The format follows
   siphon-pbx's transfers and consults. `examples/session_service.py` is a complete one in a single
   file, briefing the bot per call with what a stand-in account lookup knows about the caller, and
   its test runs it against this package's client and the agent bot's prompt.
+
+### Changed
+
+- **Docstrings follow pipecat's Google style.** Args, Returns and Raises on the public API, and
+  `Parameters:` for enum members and dataclass fields, with ruff's pydocstyle set to the google
+  convention so it stays that way.
 
 ## [0.7.0] - 2026-11-29
 
