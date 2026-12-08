@@ -134,6 +134,18 @@ TRANSFER_BAD_REQUEST = (
 # `voice_recording.rs`).
 READY = b"{}"
 READY_RECORD = b'{"record":true}'
+# A ready naming the instance that is to take the media socket, checked the same way against the
+# same `ReadyBody`, and the `422` bodies its `connect_refused` emits, one per reason it has.
+READY_CONNECT = b'{"connect":"wss://bot-1.bots.example.com/stream"}'
+READY_CONNECT_RECORD = b'{"connect":"wss://bot-1.bots.example.com/stream","record":true}'
+READY_REFUSED_NOT_WEBSOCKET = b'{"reason":"connect is not a ws:// or wss:// address"}'
+READY_REFUSED_TRANSPORT = (
+    b'{"reason":"connect must be wss://, or ws:// to a private address this deployment allows"}'
+)
+READY_REFUSED_OUTSIDE_DOMAIN = b'{"reason":"connect is not under this bot\'s instance domain"}'
+READY_REFUSED_NO_DOMAIN = (
+    b'{"reason":"this bot has no instance domain, so it may not name an instance"}'
+)
 RECORDING_STOPPED = b'{"stopped":true}'
 RECORDING_ALREADY_STOPPED = b'{"reason":"already_stopped","stopped":false}'
 RECORDING_NONE = b'{"reason":"no_recording","stopped":false}'

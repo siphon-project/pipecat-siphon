@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Naming the instance that takes the call.** `VoiceSessionClient.ready` takes `connect`, the
+  `ws://` or `wss://` address of the bot instance that is to take the call's media socket, for a
+  bot behind a load balancer. siphon-pbx 1.0.9 dials it for the call, and again after a warm
+  transfer that was not accepted, when it is under the bot's instance domain. An address that is not
+  `ws://` or `wss://` with a host is refused before anything is sent.
+
+### Changed
+
+- **`ready` returns a `ReadyResult`** rather than a `bool`, so a `connect` the PBX refused (`422`)
+  reads as `connect_refused` with its reason, apart from a session that is not being prepared
+  (`not_taken`) and a PBX that could not be reached (`failed`). It is true in a boolean context
+  only when the PBX took the ready, so `if await client.ready(...)` reads as it did in 0.7.3.
+
 ## [0.7.3] - 2026-12-08
 
 ### Added

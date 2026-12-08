@@ -52,7 +52,9 @@ def test_every_moved_name_is_served_by_pbx() -> None:
     assert set(MOVED) <= set(pbx.__all__)
 
 
-@pytest.mark.parametrize("name", ["RecordingStopResult", "RecordingStopOutcome", "encode_ready"])
+@pytest.mark.parametrize(
+    "name", ["ReadyResult", "RecordingStopResult", "RecordingStopOutcome", "encode_ready"]
+)
 def test_names_added_since_the_move_are_only_in_pbx(name: str) -> None:
     assert name in pbx.__all__
     with pytest.raises(AttributeError):

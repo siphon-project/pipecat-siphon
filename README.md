@@ -662,15 +662,26 @@ await session.report(Finished())  # once; any later report is dropped
 | `session.report(...)` | `POST .../report` | `Chose`, `Finished`, `Failed`, and on a consult `Accept` or `Decline`; sent once |
 | `session.transfer(...)` | `POST .../transfer` | a `cold`, `warm` or `refer` transfer to a destination the brief lists, held until the verdict |
 | `session.stop_recording()` | `POST .../recording/stop` | stops the call's recording, also after a completed transfer, until hangup |
-| `client.ready(token, record=False)` | `POST .../ready` | for a bot a Prepare bot block told about the call before it was answered |
+| `client.ready(token, record=False, connect=None)` | `POST .../ready` | for a bot a Prepare bot block told about the call before it was answered |
 
 None of them raises: a PBX that refuses, times out or answers something else reads as `None`,
-`False` or a `failed` result, logged without the secret or the token.
+`False` or a result that says so, logged without the secret or the token.
 
 `ready` is for a bot siphon-pbx tells about a call while it still rings, so it can get ready (warm a
 model, look the caller up) before the call is answered. `record=True` sends `{"record": true}`, and
 the block leaves by its `ready_record` port when the flow connected it, so the call continues and is
 recorded; otherwise, and with `record` left out, it leaves by `ready`.
+
+`connect` names which of the bot's instances takes the call's media socket, for a bot that runs
+several behind a load balancer and wants each call's conversation in the process that prepared it.
+siphon-pbx dials that address for the call, and dials it again when a warm transfer is not accepted
+and the caller comes back. It takes only a `ws://` or `wss://` address under the bot's
+`instance_domain`; anything else is a `ReadyResult` of `connect_refused` with the PBX's reason, and
+the bot may say ready again within the wait. On Kubernetes, a StatefulSet behind a headless Service
+gives each pod a stable DNS name under one domain (`bot-0.bots.example.svc.cluster.local`, ...),
+and that domain is the bot's `instance_domain`; each pod passes its own address. Only calls that go
+through a Prepare bot block are steered this way: a call handed straight to a voice block goes to
+the bot's configured address.
 
 `stop_recording` stops what a Record step or the organisation's default recording started; what was
 recorded up to then is kept. Its `RecordingStopResult` says `stopped`, `already_stopped` or
