@@ -29,6 +29,7 @@ class FakePbx:
         self.transfer_hold: asyncio.Event | None = None
         self.transfer_arrived = asyncio.Event()
         self.ready_status = 204
+        self.ready_body: bytes = b""
         self.recording_stop_status = 200
         self.recording_stop_body: bytes = RECORDING_STOPPED
         self.delay = 0.0
@@ -60,7 +61,11 @@ class FakePbx:
     async def _ready(self, request: web.Request) -> web.StreamResponse:
         await self._record(request)
         await asyncio.sleep(self.delay)
-        return web.Response(status=self.ready_status)
+        if not self.ready_body:
+            return web.Response(status=self.ready_status)
+        return web.Response(
+            status=self.ready_status, body=self.ready_body, content_type="application/json"
+        )
 
     async def _recording_stop(self, request: web.Request) -> web.StreamResponse:
         await self._record(request)

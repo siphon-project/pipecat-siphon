@@ -26,7 +26,13 @@ from pbx_fixtures import (
     BRIEF_MENU,
     BRIEF_OPEN,
     READY,
+    READY_CONNECT,
+    READY_CONNECT_RECORD,
     READY_RECORD,
+    READY_REFUSED_NO_DOMAIN,
+    READY_REFUSED_NOT_WEBSOCKET,
+    READY_REFUSED_OUTSIDE_DOMAIN,
+    READY_REFUSED_TRANSPORT,
     RECORDING_ALREADY_STOPPED,
     RECORDING_CALL_MOVED_ON,
     RECORDING_ENGINE_REFUSED,
@@ -56,6 +62,7 @@ from pipecat_siphon.pbx import (
     Decline,
     Failed,
     Finished,
+    ReadyResult,
     RecordingStopResult,
     SessionBrief,
     TransferDestination,
@@ -81,6 +88,8 @@ TOKEN = "9f86d081884c7d659a2feaa0c55ad015"
 CLUSTERED_TOKEN = TOKEN + ".pbx-node-2"
 """What a clustered siphon-pbx node mints: the token, `.`, and the node that holds the session."""
 SECRET = "s3cret-for-tests-only"
+INSTANCE = "wss://bot-1.bots.example.com/stream"
+"""One instance of a bot whose instance domain is `bots.example.com`."""
 
 
 class TestParseBrief:
@@ -873,11 +882,28 @@ class TestReady:
     def test_the_bodies_are_the_bytes_the_route_reads(self) -> None:
         assert encode_ready(record=False) == READY
         assert encode_ready(record=True) == READY_RECORD
+        assert encode_ready(record=False, connect=INSTANCE) == READY_CONNECT
+        assert encode_ready(record=True, connect=INSTANCE) == READY_CONNECT_RECORD
 
-    @pytest.mark.parametrize(("record", "body"), [(False, READY), (True, READY_RECORD)])
-    async def test_the_request(self, pbx: FakePbx, record: bool, body: bytes) -> None:
-        assert await VoiceSessionClient(pbx.url, SECRET).ready(TOKEN, record=record) is True
+    @pytest.mark.parametrize(
+        ("record", "connect", "body"),
+        [
+            (False, None, READY),
+            (True, None, READY_RECORD),
+            (False, INSTANCE, READY_CONNECT),
+            (True, INSTANCE, READY_CONNECT_RECORD),
+        ],
+    )
+    async def test_the_request(
+        self, pbx: FakePbx, record: bool, connect: str | None, body: bytes
+    ) -> None:
+        client = VoiceSessionClient(pbx.url, SECRET)
 
+        result = await client.ready(TOKEN, record=record, connect=connect)
+
+        assert result == ReadyResult(outcome="ready")
+        assert result.taken
+        assert result
         (request,) = pbx.requests
         assert request["method"] == "POST"
         assert request["path"] == f"/voice/sessions/{TOKEN}/ready"
@@ -885,20 +911,89 @@ class TestReady:
         assert request["headers"]["Content-Type"] == "application/json"
         assert "Origin" not in request["headers"]
         assert request["body"] == body
-        assert json.loads(request["body"]).get("record", False) is record
+        sent = json.loads(request["body"])
+        assert sent.get("record", False) is record
+        assert sent.get("connect") == connect
 
-    async def test_a_call_that_is_not_being_prepared_is_false(self, pbx: FakePbx) -> None:
+    @pytest.mark.parametrize(
+        "body",
+        [
+            READY_REFUSED_NOT_WEBSOCKET,
+            READY_REFUSED_TRANSPORT,
+            READY_REFUSED_OUTSIDE_DOMAIN,
+            READY_REFUSED_NO_DOMAIN,
+        ],
+    )
+    async def test_a_refused_connect_says_why(self, pbx: FakePbx, body: bytes) -> None:
+        """Past the session check the PBX says why, and the bot may ask again within the wait."""
+        pbx.ready_status = 422
+        pbx.ready_body = body
+
+        result = await VoiceSessionClient(pbx.url, SECRET).ready(TOKEN, connect=INSTANCE)
+
+        assert result == ReadyResult(outcome="connect_refused", reason=json.loads(body)["reason"])
+        assert not result.taken
+        assert not result
+
+    @pytest.mark.parametrize(
+        "connect",
+        [
+            "https://bot-1.bots.example.com/stream",
+            "bot-1.bots.example.com",
+            "wss://",
+            "wss:///stream",
+            "WSS://bot-1.bots.example.com/stream",
+            "",
+            "   ",
+        ],
+    )
+    async def test_a_connect_that_is_not_a_websocket_address_is_refused_here(
+        self, pbx: FakePbx, connect: str, log_lines: list[str]
+    ) -> None:
+        """Checked before sending, as the PBX would check it; whether it is in the domain is not."""
+        result = await VoiceSessionClient(pbx.url, SECRET).ready(TOKEN, connect=connect)
+
+        assert result.outcome == "connect_refused"
+        assert result.reason is not None and "ws://" in result.reason
+        assert pbx.requests == []
+        assert any("connect" in line for line in log_lines)
+
+    @pytest.mark.parametrize(
+        "connect", ["ws://10.0.0.7:9001/stream", "wss://bot-1.elsewhere.example.org"]
+    )
+    async def test_the_domain_and_transport_rules_are_left_to_the_pbx(
+        self, pbx: FakePbx, connect: str
+    ) -> None:
+        await VoiceSessionClient(pbx.url, SECRET).ready(TOKEN, connect=connect)
+        assert json.loads(pbx.requests[0]["body"])["connect"] == connect
+
+    async def test_a_call_that_is_not_being_prepared_is_not_taken(self, pbx: FakePbx) -> None:
         pbx.ready_status = 404
-        assert await VoiceSessionClient(pbx.url, SECRET).ready(TOKEN, record=True) is False
+        result = await VoiceSessionClient(pbx.url, SECRET).ready(TOKEN, record=True)
+        assert result == ReadyResult(outcome="not_taken")
+        assert not result
+
+    @pytest.mark.parametrize(
+        ("status", "body"),
+        [(500, b"oops"), (422, b"not json"), (422, b'{"reason":7}'), (200, b"")],
+    )
+    async def test_anything_else_is_a_failed_ready(
+        self, pbx: FakePbx, status: int, body: bytes
+    ) -> None:
+        pbx.ready_status = status
+        pbx.ready_body = body
+        result = await VoiceSessionClient(pbx.url, SECRET).ready(TOKEN, connect=INSTANCE)
+        assert result.outcome == "failed"
+        assert not result
 
     async def test_a_slow_pbx_is_given_up_on(self, pbx: FakePbx) -> None:
         pbx.delay = 1.0
         client = VoiceSessionClient(pbx.url, SECRET, timeout_seconds=0.1)
-        assert await client.ready(TOKEN) is False
+        assert (await client.ready(TOKEN)).outcome == "failed"
 
-    async def test_an_unreachable_pbx_is_false(self) -> None:
+    async def test_an_unreachable_pbx_is_a_failed_ready(self) -> None:
         client = VoiceSessionClient("http://127.0.0.1:9", SECRET, timeout_seconds=0.5)
-        assert await client.ready(TOKEN) is False
+        assert (await client.ready(TOKEN)).outcome == "failed"
 
     async def test_neither_the_secret_nor_the_token_is_logged(
         self, pbx: FakePbx, log_lines: list[str]

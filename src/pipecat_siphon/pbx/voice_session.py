@@ -308,21 +308,100 @@ def encode_transfer(
     return json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
 
 
-def encode_ready(*, record: bool) -> bytes:
+def encode_ready(*, record: bool, connect: str | None = None) -> bytes:
     """Encode a ready as the route's `ReadyBody` (`deny_unknown_fields`) reads it.
 
-    `record` is sent only when it is asked for: absent reads as `false` on the PBX, as it does on a
-    release from before it existed.
+    Each field is sent only when it says something: an absent `record` reads as `false` on the
+    PBX and an absent `connect` as none, as they do on a release from before either existed.
 
     Args:
         record: Whether the bot asks for the call to be recorded.
+        connect: The `ws://` or `wss://` address of the instance that is to take the call, if any.
 
     Returns:
         The ready body encoded as UTF-8 JSON bytes.
 
     """
-    document: dict[str, bool] = {"record": True} if record else {}
-    return json.dumps(document, separators=(",", ":")).encode()
+    document: dict[str, str | bool] = {}
+    if connect is not None:
+        document["connect"] = connect
+    if record:
+        document["record"] = True
+    return json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def _connect_problem(connect: str) -> str | None:
+    """Why `connect` is not a websocket address siphon-pbx could take, or None if it is one.
+
+    Only the shape: a `ws://` or `wss://` scheme and a host, as the PBX's `Endpoint::parse` reads
+    them. Whether `ws://` is allowed to that host, and whether the host is under the bot's
+    instance domain, is the PBX's to say; it answers a `422` with its reason.
+    """
+    scheme, separator, rest = connect.strip().partition("://")
+    if not separator or scheme not in ("ws", "wss"):
+        return "connect must begin ws:// or wss://"
+    if not rest.split("/", 1)[0]:
+        return "connect must name a host after ws:// or wss://"
+    return None
+
+
+ReadyOutcome = Literal["ready", "connect_refused", "not_taken", "failed"]
+"""How a ready ended. `ready`: the PBX took it (a `204`). `connect_refused`: the PBX would not
+send the call to the named instance (a `422`, with its reason), or the address was not one and
+nothing was sent; the bot may say ready again within the wait. `not_taken`: the bare `404` for a
+session that is not being prepared, or not this bot's. `failed`: anything else."""
+
+
+@dataclass(frozen=True)
+class ReadyResult:
+    """What came of a ready: the outcome, and on a refused `connect` the reason.
+
+    True in a boolean context only when the PBX took it, as the `bool` `ready` returned in 0.7.3.
+
+    Parameters:
+        outcome: Outcome of the ready.
+        reason: Why a `connect` was refused, or what went wrong on a `failed` outcome.
+
+    """
+
+    outcome: ReadyOutcome
+    reason: str | None = None
+
+    @property
+    def taken(self) -> bool:
+        """Whether the PBX took the ready, so the call goes on.
+
+        Returns:
+            Whether the PBX took the ready, so the call goes on.
+
+        """
+        return self.outcome == "ready"
+
+    def __bool__(self) -> bool:
+        """Whether the PBX took the ready, as 0.7.3's `bool` said.
+
+        Returns:
+            Whether the PBX took the ready.
+
+        """
+        return self.taken
+
+
+def _ready_result_from(status: int, body: bytes) -> ReadyResult:
+    """Read the ready route's answer, or else a failed ready."""
+    if status == 204:
+        return ReadyResult(outcome="ready")
+    if status == 404:
+        return ReadyResult(outcome="not_taken")
+    if status == 422:
+        try:
+            document = json.loads(body) if body else None
+        except (ValueError, UnicodeDecodeError):
+            document = None
+        reason = document.get("reason") if isinstance(document, dict) else None
+        if isinstance(reason, str):
+            return ReadyResult(outcome="connect_refused", reason=reason)
+    return ReadyResult(outcome="failed", reason=f"the PBX answered HTTP {status}")
 
 
 RecordingStopOutcome = Literal[
@@ -984,45 +1063,69 @@ class VoiceSessionClient:
         )
         return result
 
-    async def ready(self, token: str, *, record: bool = False) -> bool:
+    async def ready(
+        self, token: str, *, record: bool = False, connect: str | None = None
+    ) -> ReadyResult:
         """Say the bot is ready for the call a Prepare bot block told it about. Never raises.
 
         With `record` the bot asks for the call to be recorded: the block leaves by `ready_record`
-        when the flow connected that port, and by `ready` otherwise, so True says the call goes on,
-        not that it is recorded.
+        when the flow connected that port, and by `ready` otherwise, so a taken ready says the call
+        goes on, not that it is recorded.
+
+        With `connect` the bot names the instance that is to take the call's media socket, for a
+        bot behind a load balancer that keeps a call's conversation in the process it prepared.
+        siphon-pbx dials that address for the call, and again for it when a warm transfer is not
+        accepted. It takes only an address under the bot's instance domain; anything else is
+        `connect_refused` with its reason. An address that is not `ws://` or `wss://` with a host
+        is refused here, and nothing is sent.
 
         Args:
             token: Session token the prepare request named.
             record: Whether the bot asks for the call to be recorded.
+            connect: The `ws://` or `wss://` address of the instance that is to take the call.
 
         Returns:
-            True only when the PBX took it, for a call it was preparing.
+            What came of the ready; true in a boolean context only when the PBX took it.
 
         """
-        what = "ready, asking to record" if record else "ready"
+        if connect is not None:
+            problem = _connect_problem(connect)
+            if problem is not None:
+                logger.error(f"not saying ready: {problem}")
+                return ReadyResult(outcome="connect_refused", reason=problem)
+            connect = connect.strip()
+        what = "ready" + (", asking to record" if record else "")
+        what += ", naming an instance" if connect is not None else ""
         try:
             async with (
                 aiohttp.ClientSession(timeout=self._timeout) as session,
                 session.post(
                     f"{self._session_url(token)}/ready",
-                    data=encode_ready(record=record),
+                    data=encode_ready(record=record, connect=connect),
                     headers={**self._headers, "Content-Type": "application/json"},
                     allow_redirects=False,
                 ) as reply,
             ):
                 status = reply.status
+                answer = await _read_at_most(reply, MAX_BRIEF_BYTES)
         except TimeoutError:
             logger.warning(f"the PBX did not answer {what} in time")
-            return False
+            return ReadyResult(outcome="failed", reason="no answer came back in time")
         except aiohttp.ClientError as error:
             logger.warning(f"the PBX could not be reached to say {what}: {type(error).__name__}")
-            return False
-        if status != 204:
-            # A call already handed on, or released, is no longer being prepared: the bare 404.
-            logger.info(f"the PBX did not take {what}: HTTP {status}")
-            return False
-        logger.info(f"told the PBX: {what}")
-        return True
+            return ReadyResult(outcome="failed", reason="the PBX could not be reached")
+        result = _ready_result_from(status, answer)
+        match result.outcome:
+            case "ready":
+                logger.info(f"told the PBX: {what}")
+            case "connect_refused":
+                logger.warning(f"the PBX refused the instance named in {what}: {result.reason}")
+            case "not_taken":
+                # A call already handed on, or released, is no longer being prepared.
+                logger.info(f"the PBX did not take {what}: HTTP {status}")
+            case "failed":
+                logger.warning(f"the PBX did not take {what}: HTTP {status}")
+        return result
 
     async def stop_recording(self, token: str) -> RecordingStopResult:
         """Ask the PBX to stop the call's recording, and wait for the answer. Never raises.
