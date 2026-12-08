@@ -214,6 +214,7 @@ from pipecat_siphon.pbx import (
     Decline,
     Failed,
     Finished,
+    OriginateResult,
     Report,
     SessionBrief,
     TransferMode,
@@ -1269,6 +1270,52 @@ they will not, or cannot, call decline_transfer with their reason in a few words
 goodbye."""
 """The whole of a consult's instructions beyond the bot's own persona. Tool first, words after, as
 HANGUP_PROMPT explains."""
+
+CALL_SOMEONE_PROMPT = """
+
+You can also have a new call placed with the call_someone tool, to one of its destinations or, when
+it allows, a number the caller gives you. You will make that call yourself, separately, and this
+call carries on. The new call knows nothing of this one except the instructions you give it, so
+write them as a complete brief for whoever picks up: who you are calling, on whose behalf, why, and
+what to tell or ask them. When it returns, tell the caller you are calling them,
+not that you reached them: it has only started ringing."""
+"""Appended when the brief gives the bot anywhere to call. Said so the model does not promise a
+connection that a placed call has not made yet."""
+
+ORIGINATE_REFUSALS: dict[str, str] = {
+    "unknown_destination": "that is not one of the destinations this call can reach",
+    "mode_not_allowed": "that destination cannot be called directly",
+    "not_a_number": "that destination does not lead to a phone number, so it cannot be called",
+    "queue_not_yet_supported": "a queue cannot be called yet",
+    "any_number_not_allowed": "this call may not ring a number of its own choosing",
+    "extension_unavailable": "that extension is not taking calls right now",
+    "no_outbound_flow": "the line cannot place calls: no outbound route is set up",
+    "outbound_flow_refuses": "the line's outbound rules do not allow that call",
+    "emergency_number": "emergency numbers cannot be called this way",
+    "not_on_a_consult": "this call cannot place calls",
+    "at_capacity": "every line for placing calls is busy right now",
+    "rate_limited": "too many calls have been placed in the last minute",
+    "not_available": "that cannot be done right now",
+    "not_connected": "the phone system is not connected right now",
+    "not_served": "that cannot be done right now",
+    "call_moved_on": "this call has moved on, so it can no longer place calls",
+    "not_answered": "the phone system did not answer in time",
+}
+"""What the model is told for each of siphon-pbx 1.0.9's refusals to place a call, to say in its
+words. A code not listed (`invalid`, anything newer) reads as siphon-pbx's own message."""
+
+
+def originate_failure(result: OriginateResult) -> str:
+    """Say why a call was not placed, in words the model can pass on to the caller."""
+    if result.outcome != "refused":
+        return f"the call could not be placed: {result.message or 'no reason given'}"
+    said = ORIGINATE_REFUSALS.get(
+        result.refused or "", result.message or result.refused or "it was refused"
+    )
+    if result.retry_after_secs is not None:
+        said += f"; it can be tried again in {result.retry_after_secs} seconds"
+    return said
+
 
 CHOOSE_OPTION_PROMPT = """
 
@@ -2604,6 +2651,25 @@ def brief_can_transfer(brief: SessionBrief | None) -> bool:
     return context is not None and (bool(context.destinations) or context.any_number)
 
 
+def callable_destinations(brief: SessionBrief | None) -> list[str]:
+    """The brief's destinations a new call can be placed to: those reachable by a `cold` transfer.
+
+    siphon-pbx authorises placing a call exactly as it does a `cold` transfer, so a destination
+    listed only for `warm` or `refer` would be refused.
+    """
+    context = brief.context if brief is not None else None
+    if context is None:
+        return []
+    return [each.name for each in context.destinations if "cold" in each.modes]
+
+
+def brief_can_call(brief: SessionBrief | None) -> bool:
+    """Whether the brief gives the bot anywhere to place a new call to. Never on a consult."""
+    if brief is None or brief.kind != "call" or brief.context is None:
+        return False
+    return bool(callable_destinations(brief)) or brief.context.any_number
+
+
 HELD_SESSION_SECONDS = 300.0
 """How long a briefed caller's conversation is kept with no media socket and no transfer in flight.
 
@@ -2890,6 +2956,58 @@ class BriefedCall:
         await self.sessions.tell(
             self._held, TRANSFER_FAILED_NOTE.format(why=pbx_transfer_failure(result))
         )
+
+    async def call_someone(self, params: FunctionCallParams) -> None:
+        """Have the PBX place a new call, which this bot will serve on a session of its own.
+
+        This call carries on untouched, so the answer goes straight back to the model: the call it
+        asked for is ringing, or why it is not.
+        """
+        asked = self._call_asked(params.arguments)
+        if isinstance(asked, str):
+            await params.result_callback({"error": asked})
+            return
+        destination, number, instructions = asked
+        result = await self.session.originate(
+            destination=destination, number=number, instructions=instructions
+        )
+        if result.placed:
+            await params.result_callback({"calling": destination or number})
+            return
+        await params.result_callback({"error": originate_failure(result)})
+
+    def _call_asked(self, arguments: Mapping[str, Any]) -> tuple[str | None, str | None, str] | str:
+        """Read a `call_someone` against the brief: whom and why, or an error for the model."""
+        context = self.session.brief.context
+        names = callable_destinations(self.session.brief)
+        any_number = bool(context and context.any_number)
+        destination = arguments.get("destination")
+        number = arguments.get("number")
+        instructions = arguments.get("instructions")
+        if not isinstance(instructions, str) or not instructions.strip():
+            return "say in instructions what the new call is for"
+        if destination is not None and number is not None:
+            return "name a destination or a number, not both"
+        if number is not None:
+            if not any_number:
+                return "this call can only call a named destination, not a number"
+            if not isinstance(number, str) or _lookup_digits(number) is None:
+                return "that is not a phone number; give its digits, with + and the country code"
+            return None, number, instructions
+        if destination is None:
+            return "name " + (
+                f"a destination, one of: {', '.join(names)}"
+                + (", or a number" if any_number else "")
+                if names
+                else "a number"
+            )
+        if destination not in names:
+            return (
+                f"not a destination a call can be placed to; choose one of: {', '.join(names)}"
+                if names
+                else "no destination can be called from here; name a number"
+            )
+        return str(destination), None, instructions
 
     def _transfer_asked(self, arguments: Mapping[str, Any]) -> TransferAsked | str:
         """Read a `transfer_call` against the brief: where to and how, or an error for the model."""
@@ -3656,6 +3774,50 @@ def consult_tool_schemas(briefed: BriefedCall) -> list[FunctionSchema]:
     ]
 
 
+def call_someone_schema(briefed: BriefedCall) -> FunctionSchema:
+    """Describe `call_someone`: the brief's destinations a call can be placed to, or a number.
+
+    No mode to choose: siphon-pbx places the call as it would a `cold` transfer, so only the
+    destinations that allow `cold` are offered, and a number only when the brief allows any.
+    """
+    context = briefed.session.brief.context
+    names = callable_destinations(briefed.session.brief)
+    any_number = context is not None and context.any_number
+    properties: dict[str, Any] = {}
+    if names:
+        properties["destination"] = {
+            "type": "string",
+            "enum": names,
+            "description": "The destination to call.",
+        }
+    if any_number:
+        properties["number"] = {
+            "type": "string",
+            "description": (
+                "A phone number to call instead of a destination, with + and the country code. "
+                "Only one the caller gave you."
+            ),
+        }
+    properties["instructions"] = {
+        "type": "string",
+        "description": (
+            "Everything the new call is to know, as a complete brief for whoever picks up: who "
+            "you are calling, on whose behalf, why, and what to tell or ask them. The new call "
+            "knows nothing else about this one."
+        ),
+    }
+    return FunctionSchema(
+        name="call_someone",
+        description=(
+            "Have a new call placed, which you will make yourself, separately; this call carries "
+            "on. When it returns, tell the caller you are calling, not that you got through."
+        ),
+        properties=properties,
+        required=["instructions"],
+        handler=briefed.call_someone,
+    )
+
+
 def build_tool_schemas(
     with_control: bool,
     speaking: SpeakingLanguageController | None,
@@ -3733,6 +3895,9 @@ def build_tool_schemas(
         # The PBX's transfer, to the destinations its flow knows, in place of the control plane's
         # own: one `transfer_call`, and the flow decides where a name leads.
         tools.append(briefed_transfer_schema(briefed))
+    if briefed is not None and brief_can_call(briefed.session.brief):
+        # Placing a new call, which this bot then serves on a session of its own.
+        tools.append(call_someone_schema(briefed))
     elif with_control and transfer_target:
         tools.append(
             FunctionSchema(
@@ -4474,6 +4639,7 @@ def call_system_instruction(
             else ""
         )
         + (CALL_BACK_PROMPT if with_hangup and call_back else "")
+        + (CALL_SOMEONE_PROMPT if brief_can_call(brief) else "")
         + speaking_language_prompt(configured_speaking_languages())
         + (CALLER_LOOKUP_PROMPT if configuration.caller_lookup_url else "")
         + (WEATHER_PROMPT if WEATHER_ENABLED else "")

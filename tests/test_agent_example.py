@@ -63,6 +63,7 @@ from agent_bot import (
     resolve_system_prompt,
 )
 from control_event_fixtures import ANSWERED, BUSY, FAR_END_HUNG_UP, RINGING
+from pbx_fixtures import ORIGINATE_RATE_LIMITED
 
 # Short enough that the suite stays fast, long enough not to race the event loop.
 START_SECONDS = 0.3
@@ -4423,6 +4424,137 @@ class TestAWarmTransferAsked:
 
         assert "declined" in why
         assert "in a meeting" in why
+
+
+class TestCallingSomeone:
+    """A briefed bot can have siphon-pbx place a new call, which this bot then serves too."""
+
+    def test_offered_with_the_briefs_destinations_and_numbers_only_if_any(self, pbx: Any) -> None:
+        from agent_bot import build_tool_schemas
+
+        briefed, _ = _briefed_call(pbx, _destinations_brief())
+        offered = {
+            schema.name: schema for schema in build_tool_schemas(False, None, briefed=briefed)
+        }
+
+        call = offered["call_someone"]
+        assert call.handler == briefed.call_someone
+        # Placed as a `cold` transfer would be: `front-desk` is listed for `refer` only.
+        assert call.properties["destination"]["enum"] == ["support"]
+        assert "number" in call.properties
+        assert call.required == ["instructions"]
+        assert "on whose behalf" in call.properties["instructions"]["description"]
+
+        narrow, _ = _briefed_call(pbx, _destinations_brief(any_number=False))
+        narrow_offered = {
+            schema.name: schema for schema in build_tool_schemas(False, None, briefed=narrow)
+        }
+        assert "number" not in narrow_offered["call_someone"].properties
+
+    def test_not_offered_without_anywhere_to_call_or_on_a_consult(self, pbx: Any) -> None:
+        from agent_bot import build_tool_schemas
+
+        for brief in (_menu_brief(), _consult_brief()):
+            briefed, _ = _briefed_call(pbx, brief)
+            names = [schema.name for schema in build_tool_schemas(True, None, briefed=briefed)]
+            assert "call_someone" not in names
+
+    def test_the_prompt_says_a_placed_call_is_not_an_answered_one(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import agent_bot
+
+        monkeypatch.setattr(agent_bot, "LLM_PROVIDER", "local")
+        settings: Any = agent_bot.build_llm_service(
+            with_hangup=False, brief=_destinations_brief()
+        ).settings
+
+        assert "call_someone" in settings.system_instruction
+        assert "not that you reached them" in settings.system_instruction
+        # The instructions are the whole hand-off: the new call's brief links to nothing else.
+        assert "knows nothing of this one except the instructions" in settings.system_instruction
+
+    async def test_placing_a_call(self, pbx: Any) -> None:
+        briefed, worker = _briefed_call(pbx, _destinations_brief())
+        call = _ResultOnly(
+            {"destination": "support", "instructions": "Ask when they can call the customer back."}
+        )
+
+        await briefed.call_someone(call)
+
+        assert call.results == [{"calling": "support"}]
+        (request,) = pbx.requests
+        assert request["path"] == f"/voice/sessions/{PBX_TOKEN}/originate"
+        assert json.loads(request["body"]) == {
+            "destination": "support",
+            "instructions": "Ask when they can call the customer back.",
+        }
+        # This call is left as it was.
+        assert briefed.session.reported is None
+        assert not worker.ended()
+
+    async def test_a_number_when_any_number_is_allowed(self, pbx: Any) -> None:
+        briefed, _ = _briefed_call(pbx, _destinations_brief())
+        call = _ResultOnly({"number": "+15550123", "instructions": "Remind them."})
+
+        await briefed.call_someone(call)
+
+        assert call.results == [{"calling": "+15550123"}]
+
+    @pytest.mark.parametrize(
+        ("status", "body", "said"),
+        [
+            (429, ORIGINATE_RATE_LIMITED, "30 seconds"),
+            (403, b'{"message":"m","refused":"no_outbound_flow"}', "cannot place calls"),
+            (403, b'{"message":"m","refused":"emergency_number"}', "emergency"),
+            (503, b'{"message":"m","refused":"call_moved_on"}', "moved on"),
+            (403, b'{"message":"not today","refused":"something_new"}', "not today"),
+        ],
+    )
+    async def test_a_refusal_is_given_to_the_model_to_say(
+        self, pbx: Any, status: int, body: bytes, said: str
+    ) -> None:
+        pbx.originate_status = status
+        pbx.originate_body = body
+        briefed, _ = _briefed_call(pbx, _destinations_brief())
+        call = _ResultOnly({"destination": "support", "instructions": "x"})
+
+        await briefed.call_someone(call)
+
+        (result,) = call.results
+        assert said in result["error"]
+
+    @pytest.mark.parametrize(
+        ("arguments", "error"),
+        [
+            ({"destination": "billing", "instructions": "x"}, "choose one of: support"),
+            ({"destination": "front-desk", "instructions": "x"}, "choose one of: support"),
+            ({"instructions": "x"}, "destination"),
+            ({"destination": "support", "number": "+15550123", "instructions": "x"}, "not both"),
+            ({"number": "call me maybe", "instructions": "x"}, "number"),
+            ({"destination": "support"}, "instructions"),
+            ({"destination": "support", "instructions": "  "}, "instructions"),
+        ],
+    )
+    async def test_a_request_the_brief_does_not_allow_is_refused_here(
+        self, pbx: Any, arguments: dict[str, str], error: str
+    ) -> None:
+        briefed, _ = _briefed_call(pbx, _destinations_brief())
+        call = _ResultOnly(arguments)
+
+        await briefed.call_someone(call)
+
+        assert error in call.results[0]["error"]
+        assert pbx.requests == []
+
+    async def test_a_number_is_refused_when_the_brief_does_not_allow_any(self, pbx: Any) -> None:
+        briefed, _ = _briefed_call(pbx, _destinations_brief(any_number=False))
+        call = _ResultOnly({"number": "+15550123", "instructions": "x"})
+
+        await briefed.call_someone(call)
+
+        assert "number" in call.results[0]["error"]
+        assert pbx.requests == []
 
 
 class TestTheOutcomeIsReported:

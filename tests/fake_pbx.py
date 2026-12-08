@@ -1,6 +1,6 @@
 """siphon-pbx's voice-session routes on loopback, for the tests that talk to the PBX.
 
-Brief, report, transfer, ready and recording stop.
+Brief, report, transfer, ready, recording stop and originate.
 
 Scripted per test and recording every request, headers and body included, so a test can check what
 the bot sent as well as what it made of the answer. The `pbx` fixture in `conftest.py` serves it.
@@ -12,7 +12,7 @@ from typing import Any
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
-from pbx_fixtures import BRIEF_MENU, RECORDING_STOPPED, TRANSFER_COMPLETED
+from pbx_fixtures import BRIEF_MENU, ORIGINATE_PLACED, RECORDING_STOPPED, TRANSFER_COMPLETED
 
 
 class FakePbx:
@@ -32,6 +32,9 @@ class FakePbx:
         self.ready_body: bytes = b""
         self.recording_stop_status = 200
         self.recording_stop_body: bytes = RECORDING_STOPPED
+        self.originate_status = 202
+        self.originate_body: bytes = ORIGINATE_PLACED
+        self.originate_retry_after: str | None = None
         self.delay = 0.0
         self.requests: list[dict[str, Any]] = []
         self.server: TestServer | None = None
@@ -76,6 +79,21 @@ class FakePbx:
             content_type="application/json",
         )
 
+    async def _originate(self, request: web.Request) -> web.StreamResponse:
+        await self._record(request)
+        await asyncio.sleep(self.delay)
+        headers = (
+            {"Retry-After": self.originate_retry_after}
+            if self.originate_retry_after is not None
+            else None
+        )
+        return web.Response(
+            status=self.originate_status,
+            body=self.originate_body,
+            content_type="application/json",
+            headers=headers,
+        )
+
     async def _record(self, request: web.Request) -> None:
         self.requests.append(
             {
@@ -93,6 +111,7 @@ class FakePbx:
         app.router.add_post("/voice/sessions/{token}/transfer", self._transfer)
         app.router.add_post("/voice/sessions/{token}/ready", self._ready)
         app.router.add_post("/voice/sessions/{token}/recording/stop", self._recording_stop)
+        app.router.add_post("/voice/sessions/{token}/originate", self._originate)
         return app
 
     @property

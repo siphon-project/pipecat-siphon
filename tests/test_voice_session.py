@@ -25,6 +25,13 @@ from pbx_fixtures import (
     BRIEF_ESCAPED,
     BRIEF_MENU,
     BRIEF_OPEN,
+    ORIGINATE_CALL_MOVED_ON,
+    ORIGINATE_INVALID,
+    ORIGINATE_NOT_ON_A_CONSULT,
+    ORIGINATE_RATE_LIMITED,
+    ORIGINATE_TO_DESTINATION,
+    ORIGINATE_TO_NUMBER,
+    ORIGINATE_UNKNOWN_DESTINATION,
     READY,
     READY_CONNECT,
     READY_CONNECT_RECORD,
@@ -62,6 +69,7 @@ from pipecat_siphon.pbx import (
     Decline,
     Failed,
     Finished,
+    OriginateResult,
     ReadyResult,
     RecordingStopResult,
     SessionBrief,
@@ -69,6 +77,7 @@ from pipecat_siphon.pbx import (
     TransferResult,
     VoiceSession,
     VoiceSessionClient,
+    encode_originate,
     encode_ready,
     encode_report,
     encode_transfer,
@@ -77,9 +86,11 @@ from pipecat_siphon.pbx import (
 )
 from pipecat_siphon.pbx.voice_session import (
     MAX_BRIEF_BYTES,
+    MAX_ORIGINATE_INSTRUCTIONS,
     MAX_REPORTED_OPTION,
     MAX_REPORTED_REASON,
     MAX_TRANSFER_SUMMARY,
+    ORIGINATE_TIMEOUT_SECONDS,
     RECORDING_STOP_TIMEOUT_SECONDS,
     TRANSFER_TIMEOUT_SECONDS,
 )
@@ -1160,3 +1171,249 @@ class TestSessionStopRecording:
         result = await session.stop_recording()
         assert result.outcome == "not_on_a_consult"
         assert pbx.requests == []
+
+
+class TestEncodeOriginate:
+    """The request siphon-pbx's originate route reads (`OriginateBody`, `deny_unknown_fields`)."""
+
+    def test_to_a_destination(self) -> None:
+        body = encode_originate(
+            destination="support",
+            number=None,
+            instructions="Ask when they can call the customer back.",
+        )
+        assert body == ORIGINATE_TO_DESTINATION
+
+    def test_to_a_number(self) -> None:
+        body = encode_originate(
+            destination=None, number="+15550123", instructions="Remind them of the appointment."
+        )
+        assert body == ORIGINATE_TO_NUMBER
+
+    def test_instructions_are_cut_where_the_pbx_would_refuse_them(self) -> None:
+        """siphon-pbx refuses instructions over `MAX_VOICE_INSTRUCTIONS`, 4,000 characters."""
+        body = json.loads(
+            encode_originate(destination="support", number=None, instructions="i" * 4_005)
+        )
+        assert body["instructions"] == "i" * MAX_ORIGINATE_INSTRUCTIONS == "i" * 4_000
+
+
+class TestOriginate:
+    """Placing a new call from a session: answered once it is handed over, before it rings."""
+
+    async def test_a_placed_call(self, pbx: FakePbx) -> None:
+        client = VoiceSessionClient(pbx.url, SECRET)
+
+        result = await client.originate(
+            TOKEN, destination="support", instructions="Ask when they can call the customer back."
+        )
+
+        assert result == OriginateResult(
+            outcome="placed", call_id="b2b-00000000000000c1@example.invalid"
+        )
+        assert result.placed
+        (request,) = pbx.requests
+        assert request["method"] == "POST"
+        assert request["path"] == f"/voice/sessions/{TOKEN}/originate"
+        assert request["headers"]["Authorization"] == f"Bearer {SECRET}"
+        assert request["headers"]["Content-Type"] == "application/json"
+        assert "Origin" not in request["headers"]
+        assert request["body"] == ORIGINATE_TO_DESTINATION
+
+    @pytest.mark.parametrize(
+        ("status", "body", "expected"),
+        [
+            (
+                403,
+                ORIGINATE_UNKNOWN_DESTINATION,
+                OriginateResult(
+                    outcome="refused",
+                    refused="unknown_destination",
+                    message="billing is not a destination this call may be transferred to",
+                ),
+            ),
+            (
+                403,
+                ORIGINATE_NOT_ON_A_CONSULT,
+                OriginateResult(
+                    outcome="refused",
+                    refused="not_on_a_consult",
+                    message=(
+                        "a bot consulting a destination cannot ask for a call; "
+                        "report accept or decline"
+                    ),
+                ),
+            ),
+            (
+                429,
+                ORIGINATE_RATE_LIMITED,
+                OriginateResult(
+                    outcome="refused",
+                    refused="rate_limited",
+                    message="the organisation has placed twenty calls in the last minute",
+                    retry_after_secs=30,
+                ),
+            ),
+            (
+                503,
+                ORIGINATE_CALL_MOVED_ON,
+                OriginateResult(
+                    outcome="refused",
+                    refused="call_moved_on",
+                    message="the call ended or moved on before the request was read",
+                ),
+            ),
+            (
+                422,
+                ORIGINATE_INVALID,
+                OriginateResult(
+                    outcome="refused",
+                    refused="invalid",
+                    message="name exactly one of destination and number",
+                ),
+            ),
+        ],
+    )
+    async def test_every_refusal_carries_its_code_and_message(
+        self, pbx: FakePbx, status: int, body: bytes, expected: OriginateResult
+    ) -> None:
+        pbx.originate_status = status
+        pbx.originate_body = body
+        result = await VoiceSessionClient(pbx.url, SECRET).originate(
+            TOKEN, destination="support", instructions="x"
+        )
+        assert result == expected
+        assert not result.placed
+
+    async def test_a_wait_only_in_the_header_is_read_too(self, pbx: FakePbx) -> None:
+        """siphon-pbx puts it in both; the header is the HTTP one, so it is honoured alone."""
+        pbx.originate_status = 429
+        pbx.originate_body = b'{"message":"m","refused":"at_capacity"}'
+        pbx.originate_retry_after = "12"
+        result = await VoiceSessionClient(pbx.url, SECRET).originate(
+            TOKEN, destination="support", instructions="x"
+        )
+        assert result.refused == "at_capacity"
+        assert result.retry_after_secs == 12
+
+    @pytest.mark.parametrize(
+        ("status", "body"),
+        [
+            (404, b""),
+            (500, b"oops"),
+            (202, b'{"placed":7}'),
+            (202, b'{"placed":""}'),
+            (202, b"not json"),
+            (200, ORIGINATE_TO_DESTINATION),
+            (403, b'{"message":"no code"}'),
+            (429, b'{"refused":7}'),
+        ],
+    )
+    async def test_anything_else_is_a_failed_call(
+        self, pbx: FakePbx, status: int, body: bytes
+    ) -> None:
+        pbx.originate_status = status
+        pbx.originate_body = body
+        result = await VoiceSessionClient(pbx.url, SECRET).originate(
+            TOKEN, destination="support", instructions="x"
+        )
+        assert result.outcome == "failed"
+        assert not result.placed
+
+    @pytest.mark.parametrize("wait", [b'"30"', b"true", b"-1"])
+    async def test_a_wait_that_is_not_a_count_of_seconds_is_dropped(
+        self, pbx: FakePbx, wait: bytes
+    ) -> None:
+        pbx.originate_status = 429
+        pbx.originate_body = b'{"message":"m","refused":"rate_limited","retry_after_secs":' + wait
+        pbx.originate_body += b"}"
+        result = await VoiceSessionClient(pbx.url, SECRET).originate(
+            TOKEN, destination="support", instructions="x"
+        )
+        assert result.refused == "rate_limited"
+        assert result.retry_after_secs is None
+
+    def test_the_client_waits_longer_than_the_pbx_holds_the_request(self) -> None:
+        """siphon-pbx holds an originate for up to `ORIGINATE_ANSWER_DEADLINE`, 15 s."""
+        assert ORIGINATE_TIMEOUT_SECONDS > 15
+
+    async def test_a_pbx_that_never_answers_is_a_failed_call(self, pbx: FakePbx) -> None:
+        pbx.delay = 1.0
+        client = VoiceSessionClient(pbx.url, SECRET, originate_timeout_seconds=0.1)
+        result = await client.originate(TOKEN, destination="support", instructions="x")
+        assert result.outcome == "failed"
+
+    async def test_an_unreachable_pbx_is_a_failed_call(self) -> None:
+        client = VoiceSessionClient("http://127.0.0.1:9", SECRET, timeout_seconds=0.5)
+        result = await client.originate(TOKEN, destination="support", instructions="x")
+        assert result.outcome == "failed"
+
+    @pytest.mark.parametrize(
+        "where",
+        [
+            {"instructions": "x"},
+            {"destination": "support", "number": "+15550123", "instructions": "x"},
+            {"destination": "support", "instructions": "   "},
+        ],
+    )
+    async def test_a_request_that_could_not_be_served_is_not_sent(
+        self, pbx: FakePbx, where: dict[str, str]
+    ) -> None:
+        result = await VoiceSessionClient(pbx.url, SECRET).originate(TOKEN, **where)
+        assert result.outcome == "failed"
+        assert pbx.requests == []
+
+    async def test_neither_the_secret_nor_the_token_is_logged(
+        self, pbx: FakePbx, log_lines: list[str]
+    ) -> None:
+        pbx.originate_status = 429
+        pbx.originate_body = ORIGINATE_RATE_LIMITED
+        await VoiceSessionClient(pbx.url, SECRET).originate(
+            TOKEN, number="+15550123", instructions="x"
+        )
+        unreachable = VoiceSessionClient("http://127.0.0.1:9", SECRET, timeout_seconds=0.5)
+        await unreachable.originate(TOKEN, destination="support", instructions="x")
+        assert log_lines
+        assert not any(SECRET in line or TOKEN in line for line in log_lines)
+
+
+class TestSessionOriginate:
+    """A session places a call and is left as it was; a consult or an ended session places none."""
+
+    async def test_a_consult_places_no_calls(self, pbx: FakePbx) -> None:
+        """siphon-pbx refuses it (`not_on_a_consult`); nothing is sent for it to refuse."""
+        session = VoiceSession(VoiceSessionClient(pbx.url, SECRET), TOKEN, _parsed(BRIEF_CONSULT))
+
+        result = await session.originate(destination="support", instructions="x")
+
+        assert result.outcome == "refused"
+        assert result.refused == "not_on_a_consult"
+        assert pbx.requests == []
+
+    async def test_the_call_is_left_as_it_was(self, pbx: FakePbx) -> None:
+        """Placing a call reports nothing on this one: it can still end, transfer or choose."""
+        session = VoiceSession(VoiceSessionClient(pbx.url, SECRET), TOKEN, _parsed(BRIEF_MENU))
+
+        assert (await session.originate(destination="support", instructions="x")).placed
+        assert session.reported is None
+        assert not session.transferred
+        assert await session.report(Finished()) is True
+
+    async def test_none_after_a_report(self, pbx: FakePbx) -> None:
+        session = VoiceSession(VoiceSessionClient(pbx.url, SECRET), TOKEN, _parsed(BRIEF_MENU))
+        await session.report(Finished())
+
+        result = await session.originate(destination="support", instructions="x")
+
+        assert result.outcome == "failed"
+        assert [request["path"] for request in pbx.requests] == [f"/voice/sessions/{TOKEN}/report"]
+
+    async def test_none_after_a_completed_transfer(self, pbx: FakePbx) -> None:
+        """The token takes only a recording stop after it; an originate would be the bare 404."""
+        session = VoiceSession(VoiceSessionClient(pbx.url, SECRET), TOKEN, _parsed(BRIEF_MENU))
+        await session.transfer(destination="support", mode="cold")
+
+        result = await session.originate(destination="support", instructions="x")
+
+        assert result.outcome == "failed"
+        assert len(pbx.requests) == 1
