@@ -2601,11 +2601,13 @@ def _record_settings(monkeypatch: pytest.MonkeyPatch, service_class: Any) -> lis
     real_settings = service_class.Settings
     recorded: list[dict[str, Any]] = []
 
-    def recording(**keyword_arguments: Any) -> Any:
-        recorded.append(keyword_arguments)
-        return real_settings(**keyword_arguments)
+    # A subclass rather than a function: pipecat 1.18 reads the dataclass fields off `Settings`.
+    class Recording(real_settings):  # type: ignore[misc,valid-type]
+        def __init__(self, **keyword_arguments: Any) -> None:
+            recorded.append(keyword_arguments)
+            super().__init__(**keyword_arguments)
 
-    monkeypatch.setattr(service_class, "Settings", staticmethod(recording))
+    monkeypatch.setattr(service_class, "Settings", Recording)
     return recorded
 
 
