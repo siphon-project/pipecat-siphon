@@ -572,7 +572,7 @@ failed. Each call reports once. After a report the service took, the bot waits u
 stream to close before ending the pipeline itself. After one it did not take, the bot ends the
 pipeline at once. A brief that is refused, unreachable within 2 s, or not the documented shape is
 logged, and the call is answered with the bot's own configuration. Neither the secret nor the token
-is logged. `pipecat_siphon.VoiceSessionClient` and `VoiceSession` are the same pieces for a bot of
+is logged. `pipecat_siphon.pbx.VoiceSessionClient` and `VoiceSession` are the same pieces for a bot of
 your own.
 
 **siphon-pbx** is one session service: a flow's voice block hands the call over and opens the
@@ -637,6 +637,49 @@ connects, a bot that reports healthy, and silence.
 ```bash
 python examples/probe.py ws://127.0.0.1:9001/stream
 ```
+
+## siphon-pbx voice sessions
+
+`pipecat_siphon.pbx` is the client for the session siphon-pbx opens when a flow hands a call to a
+voice bot. The engine dials the bot with `?session=<token>`; `session_token_from` reads it, and
+every request carries the bot's secret as a bearer. It needs only aiohttp, which pipecat-ai already
+requires, so there is no extra to install.
+
+```python
+from pipecat_siphon.pbx import Finished, VoiceSession, VoiceSessionClient, session_token_from
+
+client = VoiceSessionClient("https://pbx.example.invalid", secret)
+token = session_token_from(websocket.query_params)
+brief = await client.fetch_brief(token)  # None: serve the call without one
+session = VoiceSession(client, token, brief)
+...
+await session.report(Finished())  # once; any later report is dropped
+```
+
+| call | route | what it does |
+|---|---|---|
+| `client.fetch_brief(token)` | `GET /voice/sessions/{token}` | the instructions, options, deadline and context; `None` on any failure |
+| `session.report(...)` | `POST .../report` | `Chose`, `Finished`, `Failed`, and on a consult `Accept` or `Decline`; sent once |
+| `session.transfer(...)` | `POST .../transfer` | a `cold`, `warm` or `refer` transfer to a destination the brief lists, held until the verdict |
+| `session.stop_recording()` | `POST .../recording/stop` | stops the call's recording, also after a completed transfer, until hangup |
+| `client.ready(token, record=False)` | `POST .../ready` | for a bot a Prepare bot block told about the call before it was answered |
+
+None of them raises: a PBX that refuses, times out or answers something else reads as `None`,
+`False` or a `failed` result, logged without the secret or the token.
+
+`ready` is for a bot siphon-pbx tells about a call while it still rings, so it can get ready (warm a
+model, look the caller up) before the call is answered. `record=True` sends `{"record": true}`, and
+the block leaves by its `ready_record` port when the flow connected it, so the call continues and is
+recorded; otherwise, and with `record` left out, it leaves by `ready`.
+
+`stop_recording` stops what a Record step or the organisation's default recording started; what was
+recorded up to then is kept. Its `RecordingStopResult` says `stopped`, `already_stopped` or
+`no_recording`, and `engine_refused` (ask again), `not_answered` or `call_moved_on` when it could
+not. After a transfer that completed, the token is good for this route alone until the call hangs
+up, so a bot can still stop the recording of the call it handed on. A consult has no recording.
+
+These names lived at the top of `pipecat_siphon` until 0.7. Imported from there, or from
+`pipecat_siphon.voice_session`, they still work with a `DeprecationWarning`, until 0.8 or 1.0.
 
 ## Quickstart: a real phone number
 

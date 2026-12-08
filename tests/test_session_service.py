@@ -14,7 +14,7 @@ import aiohttp
 import pytest
 from aiohttp.test_utils import TestServer
 
-from pipecat_siphon import Chose, Finished, VoiceSession, VoiceSessionClient
+from pipecat_siphon.pbx import Chose, Finished, VoiceSession, VoiceSessionClient
 
 BOT_SECRET = "bot-secret-for-tests-only"
 ROUTER_SECRET = "router-secret-for-tests-only"

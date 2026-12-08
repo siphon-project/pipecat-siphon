@@ -204,7 +204,9 @@ from pipecat.turns.user_stop.base_user_turn_stop_strategy import (
 from pipecat.turns.user_turn_strategies import ExternalUserTurnStrategies, UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 
-from pipecat_siphon import (
+from pipecat_siphon import SiphonFrameSerializer
+from pipecat_siphon.outbound import PlacedCall, PlacedCalls
+from pipecat_siphon.pbx import (
     Accept,
     CallContext,
     Chose,
@@ -214,15 +216,13 @@ from pipecat_siphon import (
     Finished,
     Report,
     SessionBrief,
-    SiphonFrameSerializer,
     TransferMode,
     TransferResult,
     VoiceSession,
     VoiceSessionClient,
     session_token_from,
 )
-from pipecat_siphon.outbound import PlacedCall, PlacedCalls
-from pipecat_siphon.voice_session import QUERY_PARAMETER as SESSION_QUERY_PARAMETER
+from pipecat_siphon.pbx.voice_session import QUERY_PARAMETER as SESSION_QUERY_PARAMETER
 
 PIPELINE_SAMPLE_RATE = int(os.environ.get("BOT_SAMPLE_RATE", "") or 16000)
 """What the pipeline runs at. Match it to `ws_sample_rate` on the profile and nothing in this

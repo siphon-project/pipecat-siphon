@@ -1,4 +1,4 @@
-"""Tests for `pipecat_siphon.voice_session`: a siphon-pbx voice session's brief and report.
+"""Tests for `pipecat_siphon.pbx.voice_session`: a siphon-pbx voice session's brief and report.
 
 The briefs come from `pbx_fixtures`, emitted by siphon-pbx's own serializer, and the report bodies
 are checked against the bytes its route was shown to accept, so a test here checks our reading of
@@ -25,6 +25,14 @@ from pbx_fixtures import (
     BRIEF_ESCAPED,
     BRIEF_MENU,
     BRIEF_OPEN,
+    READY,
+    READY_RECORD,
+    RECORDING_ALREADY_STOPPED,
+    RECORDING_CALL_MOVED_ON,
+    RECORDING_ENGINE_REFUSED,
+    RECORDING_NONE,
+    RECORDING_NOT_ANSWERED,
+    RECORDING_NOT_ON_A_CONSULT,
     REPORT_ACCEPT,
     REPORT_CHOSE_SALES,
     REPORT_DECLINE,
@@ -36,7 +44,7 @@ from pbx_fixtures import (
     TRANSFER_TO_DESTINATION,
     TRANSFER_TO_NUMBER,
 )
-from pipecat_siphon import (
+from pipecat_siphon.pbx import (
     Accept,
     BriefOption,
     CallContext,
@@ -48,21 +56,24 @@ from pipecat_siphon import (
     Decline,
     Failed,
     Finished,
+    RecordingStopResult,
     SessionBrief,
     TransferDestination,
     TransferResult,
     VoiceSession,
     VoiceSessionClient,
+    encode_ready,
     encode_report,
     encode_transfer,
     parse_brief,
     session_token_from,
 )
-from pipecat_siphon.voice_session import (
+from pipecat_siphon.pbx.voice_session import (
     MAX_BRIEF_BYTES,
     MAX_REPORTED_OPTION,
     MAX_REPORTED_REASON,
     MAX_TRANSFER_SUMMARY,
+    RECORDING_STOP_TIMEOUT_SECONDS,
     TRANSFER_TIMEOUT_SECONDS,
 )
 
@@ -854,3 +865,203 @@ class TestConsult:
     def test_the_client_waits_out_a_warm_transfer(self) -> None:
         """210 s for a warm one: 120 s ringing, 60 s consulting, 30 s for the verdict to cross."""
         assert TRANSFER_TIMEOUT_SECONDS > 210
+
+
+class TestReady:
+    """A ready (siphon-pbx 1.0.9): a bot a Prepare bot block told about a call says it is ready."""
+
+    def test_the_bodies_are_the_bytes_the_route_reads(self) -> None:
+        assert encode_ready(record=False) == READY
+        assert encode_ready(record=True) == READY_RECORD
+
+    @pytest.mark.parametrize(("record", "body"), [(False, READY), (True, READY_RECORD)])
+    async def test_the_request(self, pbx: FakePbx, record: bool, body: bytes) -> None:
+        assert await VoiceSessionClient(pbx.url, SECRET).ready(TOKEN, record=record) is True
+
+        (request,) = pbx.requests
+        assert request["method"] == "POST"
+        assert request["path"] == f"/voice/sessions/{TOKEN}/ready"
+        assert request["headers"]["Authorization"] == f"Bearer {SECRET}"
+        assert request["headers"]["Content-Type"] == "application/json"
+        assert "Origin" not in request["headers"]
+        assert request["body"] == body
+        assert json.loads(request["body"]).get("record", False) is record
+
+    async def test_a_call_that_is_not_being_prepared_is_false(self, pbx: FakePbx) -> None:
+        pbx.ready_status = 404
+        assert await VoiceSessionClient(pbx.url, SECRET).ready(TOKEN, record=True) is False
+
+    async def test_a_slow_pbx_is_given_up_on(self, pbx: FakePbx) -> None:
+        pbx.delay = 1.0
+        client = VoiceSessionClient(pbx.url, SECRET, timeout_seconds=0.1)
+        assert await client.ready(TOKEN) is False
+
+    async def test_an_unreachable_pbx_is_false(self) -> None:
+        client = VoiceSessionClient("http://127.0.0.1:9", SECRET, timeout_seconds=0.5)
+        assert await client.ready(TOKEN) is False
+
+    async def test_neither_the_secret_nor_the_token_is_logged(
+        self, pbx: FakePbx, log_lines: list[str]
+    ) -> None:
+        pbx.ready_status = 404
+        client = VoiceSessionClient(pbx.url, SECRET)
+        await client.ready(TOKEN, record=True)
+        await VoiceSessionClient("http://127.0.0.1:9", SECRET, timeout_seconds=0.5).ready(TOKEN)
+        assert log_lines
+        assert not any(SECRET in line or TOKEN in line for line in log_lines)
+
+
+class TestStopRecording:
+    """A recording stop (siphon-pbx 1.0.9), held until the call answers, and every answer read."""
+
+    async def test_the_request_and_a_stopped_recording(self, pbx: FakePbx) -> None:
+        result = await VoiceSessionClient(pbx.url, SECRET).stop_recording(TOKEN)
+
+        assert result == RecordingStopResult(outcome="stopped")
+        assert result.stopped
+        (request,) = pbx.requests
+        assert request["method"] == "POST"
+        assert request["path"] == f"/voice/sessions/{TOKEN}/recording/stop"
+        assert request["headers"]["Authorization"] == f"Bearer {SECRET}"
+        assert "Origin" not in request["headers"]
+        assert request["body"] == b""
+
+    @pytest.mark.parametrize(
+        ("status", "body", "expected"),
+        [
+            (200, RECORDING_ALREADY_STOPPED, RecordingStopResult(outcome="already_stopped")),
+            (200, RECORDING_NONE, RecordingStopResult(outcome="no_recording")),
+            (
+                503,
+                RECORDING_ENGINE_REFUSED,
+                RecordingStopResult(outcome="engine_refused", message="the engine is draining"),
+            ),
+            (
+                503,
+                RECORDING_CALL_MOVED_ON,
+                RecordingStopResult(
+                    outcome="call_moved_on",
+                    message="the call ended or moved on before the request was read",
+                ),
+            ),
+            (
+                503,
+                RECORDING_NOT_ANSWERED,
+                RecordingStopResult(
+                    outcome="not_answered",
+                    message="the call did not answer the request in time",
+                ),
+            ),
+            (
+                403,
+                RECORDING_NOT_ON_A_CONSULT,
+                RecordingStopResult(
+                    outcome="not_on_a_consult",
+                    message="a bot consulting a destination has no recording to stop",
+                ),
+            ),
+        ],
+    )
+    async def test_every_answer_the_pbx_sends_is_read(
+        self, pbx: FakePbx, status: int, body: bytes, expected: RecordingStopResult
+    ) -> None:
+        pbx.recording_stop_status = status
+        pbx.recording_stop_body = body
+        result = await VoiceSessionClient(pbx.url, SECRET).stop_recording(TOKEN)
+        assert result == expected
+        assert not result.stopped
+
+    @pytest.mark.parametrize(
+        ("status", "body"),
+        [
+            (404, b""),
+            (500, b"oops"),
+            (200, b"not json"),
+            (200, b'[{"stopped":true}]'),
+            (200, b'{"stopped":"yes"}'),
+            (200, b'{"reason":"engine_refused","stopped":false}'),
+            (503, b'{"reason":"already_stopped","stopped":false}'),
+            (503, b'{"stopped":true}'),
+            (403, b'{"reason":"teleported"}'),
+        ],
+    )
+    async def test_anything_else_is_a_failed_request(
+        self, pbx: FakePbx, status: int, body: bytes
+    ) -> None:
+        pbx.recording_stop_status = status
+        pbx.recording_stop_body = body
+        result = await VoiceSessionClient(pbx.url, SECRET).stop_recording(TOKEN)
+        assert result.outcome == "failed"
+        assert not result.stopped
+
+    def test_the_client_waits_longer_than_the_pbx_holds_the_request(self) -> None:
+        """The client has to outlast the 15 s siphon-pbx holds a recording stop for.
+
+        That is its `STOP_RECORDING_ANSWER_DEADLINE`. A client that gives up first tells the bot
+        the recording kept running when it may have stopped.
+        """
+        assert RECORDING_STOP_TIMEOUT_SECONDS > 15
+
+    async def test_a_pbx_that_never_answers_is_a_failed_request(self, pbx: FakePbx) -> None:
+        pbx.delay = 1.0
+        client = VoiceSessionClient(pbx.url, SECRET, recording_stop_timeout_seconds=0.1)
+        assert (await client.stop_recording(TOKEN)).outcome == "failed"
+
+    async def test_an_unreachable_pbx_is_a_failed_request(self) -> None:
+        client = VoiceSessionClient("http://127.0.0.1:9", SECRET, timeout_seconds=0.5)
+        assert (await client.stop_recording(TOKEN)).outcome == "failed"
+
+    async def test_neither_the_secret_nor_the_token_is_logged(
+        self, pbx: FakePbx, log_lines: list[str]
+    ) -> None:
+        pbx.recording_stop_status = 503
+        pbx.recording_stop_body = RECORDING_ENGINE_REFUSED
+        await VoiceSessionClient(pbx.url, SECRET).stop_recording(TOKEN)
+        unreachable = VoiceSessionClient("http://127.0.0.1:9", SECRET, timeout_seconds=0.5)
+        await unreachable.stop_recording(TOKEN)
+        assert log_lines
+        assert not any(SECRET in line or TOKEN in line for line in log_lines)
+
+
+class TestSessionStopRecording:
+    """The recording stop outlives the session: the token still takes it after a transfer."""
+
+    async def test_stops_the_recording_after_a_completed_transfer(self, pbx: FakePbx) -> None:
+        session = VoiceSession(VoiceSessionClient(pbx.url, SECRET), TOKEN, _parsed(BRIEF_MENU))
+        assert (await session.transfer(destination="support", mode="cold")).completed
+
+        result = await session.stop_recording()
+
+        assert result.stopped
+        assert [request["path"] for request in pbx.requests] == [
+            f"/voice/sessions/{TOKEN}/transfer",
+            f"/voice/sessions/{TOKEN}/recording/stop",
+        ]
+
+    async def test_stops_the_recording_after_a_report(self, pbx: FakePbx) -> None:
+        """Whether a token still takes it is the PBX's to say, not the session's."""
+        session = VoiceSession(VoiceSessionClient(pbx.url, SECRET), TOKEN, _parsed(BRIEF_MENU))
+        await session.report(Finished())
+        pbx.recording_stop_status = 404
+        pbx.recording_stop_body = b""
+
+        assert (await session.stop_recording()).outcome == "failed"
+        assert pbx.requests[-1]["path"] == f"/voice/sessions/{TOKEN}/recording/stop"
+
+    async def test_does_not_wait_for_a_transfer_in_flight(self, pbx: FakePbx) -> None:
+        """A warm transfer may be held for minutes; the stop must not queue behind it."""
+        pbx.transfer_hold = asyncio.Event()
+        session = VoiceSession(VoiceSessionClient(pbx.url, SECRET), TOKEN, _parsed(BRIEF_MENU))
+        transfer = asyncio.create_task(session.transfer(destination="support", mode="warm"))
+        await pbx.transfer_arrived.wait()
+
+        assert (await session.stop_recording()).stopped
+
+        pbx.transfer_hold.set()
+        assert (await transfer).completed
+
+    async def test_a_consult_has_no_recording_to_stop(self, pbx: FakePbx) -> None:
+        session = VoiceSession(VoiceSessionClient(pbx.url, SECRET), TOKEN, _parsed(BRIEF_CONSULT))
+        result = await session.stop_recording()
+        assert result.outcome == "not_on_a_consult"
+        assert pbx.requests == []

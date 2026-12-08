@@ -6,6 +6,33 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Stopping the call's recording.** `VoiceSessionClient.stop_recording` and
+  `VoiceSession.stop_recording` in `pipecat_siphon.pbx` ask siphon-pbx (1.0.9 and later) to stop
+  the call's recording, and return a `RecordingStopResult` with each of its answers, or `failed`.
+  The session's stop keeps working after a completed transfer, because
+  siphon-pbx keeps the token alive for this one route until hangup, and it does not wait behind a
+  transfer still in flight. The client waits 20 s,
+  longer than the 15 s siphon-pbx holds the request.
+- **Ready, with or without recording.** `VoiceSessionClient.ready(token, record=False)` tells
+  siphon-pbx that a bot a Prepare bot block told about a call is ready. `record=True` sends
+  `{"record":true}`, and the block leaves by `ready_record` when the flow connected that port, by
+  `ready` otherwise.
+
+### Changed
+
+- **The siphon-pbx voice session client is in `pipecat_siphon.pbx`.** The brief, report and
+  transfer names (`VoiceSessionClient`, `VoiceSession`, `SessionBrief`, `parse_brief`, ...) live in
+  `pipecat_siphon.pbx`, and the module is `pipecat_siphon.pbx.voice_session`. It still needs nothing
+  beyond aiohttp, so there is no extra to install.
+
+### Deprecated
+
+- **The old places of the voice session names.** `from pipecat_siphon import VoiceSessionClient`
+  and `pipecat_siphon.voice_session` still work, with a `DeprecationWarning` naming the new place.
+  They are removed at 0.8 or 1.0.
+
 ## [0.7.2] - 2026-11-30
 
 ### Added
