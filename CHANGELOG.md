@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-08
+
 ### Added
 
 - **A bot can have siphon-pbx place a call.** `VoiceSession.originate` and
