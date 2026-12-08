@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-08
+
 ### Added
 
 - **Stopping the call's recording.** `VoiceSessionClient.stop_recording` and
