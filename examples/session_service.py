@@ -30,8 +30,8 @@ The secrets come from the environment, `SESSION_SERVICE_BOT_SECRET` and
 `SESSION_SERVICE_ROUTER_SECRET`, or the flags. The bot's secret only reads briefs and reports; the
 router's only opens sessions, so a bot cannot mint itself a session.
 
-The brief and report shapes are the ones `pipecat_siphon.parse_brief` and `encode_report` read and
-write; the README's "Your own session service" section lists them. Transfers are siphon-pbx's: a
+The brief and report shapes are the ones `pipecat_siphon.pbx.parse_brief` and `encode_report` read
+and write; the README's "Your own session service" section lists them. Transfers are siphon-pbx's: a
 brief with no `destinations` and `any_number` false, as here, never offers the bot one.
 """
 

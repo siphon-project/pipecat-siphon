@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **The siphon-pbx voice session client is in `pipecat_siphon.pbx`.** The brief, report and
+  transfer names (`VoiceSessionClient`, `VoiceSession`, `SessionBrief`, `parse_brief`, ...) live in
+  `pipecat_siphon.pbx`, and the module is `pipecat_siphon.pbx.voice_session`. It still needs nothing
+  beyond aiohttp, so there is no extra to install.
+
+### Deprecated
+
+- **The old places of the voice session names.** `from pipecat_siphon import VoiceSessionClient`
+  and `pipecat_siphon.voice_session` still work, with a `DeprecationWarning` naming the new place.
+  They are removed at 0.8 or 1.0.
+
 ## [0.7.2] - 2026-11-30
 
 ### Added

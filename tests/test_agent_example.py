@@ -3637,7 +3637,7 @@ PBX_SECRET = "s3cret-for-tests-only"
 
 def _menu_brief() -> Any:
     from pbx_fixtures import BRIEF_MENU
-    from pipecat_siphon import parse_brief
+    from pipecat_siphon.pbx import parse_brief
 
     brief = parse_brief(BRIEF_MENU)
     assert brief is not None
@@ -3646,7 +3646,7 @@ def _menu_brief() -> Any:
 
 def _open_brief() -> Any:
     from pbx_fixtures import BRIEF_OPEN
-    from pipecat_siphon import parse_brief
+    from pipecat_siphon.pbx import parse_brief
 
     brief = parse_brief(BRIEF_OPEN)
     assert brief is not None
@@ -3656,7 +3656,7 @@ def _open_brief() -> Any:
 def _briefed_call(pbx: Any, brief: Any) -> tuple[Any, _FakeWorker]:
     """Hand over a call with `brief`, its line already played and its worker recorded."""
     from agent_bot import BriefedCall
-    from pipecat_siphon import VoiceSession, VoiceSessionClient
+    from pipecat_siphon.pbx import VoiceSession, VoiceSessionClient
 
     session = VoiceSession(VoiceSessionClient(pbx.url, PBX_SECRET), PBX_TOKEN, brief)
     worker = _FakeWorker()
@@ -3677,7 +3677,7 @@ class TestThePbxBriefIsFetchedBeforeTheBotSpeaks:
         from fastapi.routing import APIWebSocketRoute
 
         import agent_bot
-        from pipecat_siphon import VoiceSessionClient
+        from pipecat_siphon.pbx import VoiceSessionClient
 
         served: list[Any] = []
 
@@ -3803,7 +3803,7 @@ class TestThePbxConfiguration:
 
     def test_both_set_is_a_client(self) -> None:
         from agent_bot import build_voice_session_client
-        from pipecat_siphon import VoiceSessionClient
+        from pipecat_siphon.pbx import VoiceSessionClient
 
         client = build_voice_session_client("https://pbx.example.invalid", PBX_SECRET)
         assert isinstance(client, VoiceSessionClient)
@@ -3875,7 +3875,7 @@ class TestTheBriefShapesTheConversation:
     ) -> None:
         """`build_worker` is where a session becomes tools; the route only hands it over."""
         import agent_bot
-        from pipecat_siphon import VoiceSession, VoiceSessionClient
+        from pipecat_siphon.pbx import VoiceSession, VoiceSessionClient
 
         monkeypatch.setattr(agent_bot, "CALLER_LOOKUP_URL", "")
         monkeypatch.setattr(agent_bot, "WEATHER_ENABLED", False)
@@ -3891,7 +3891,7 @@ class TestTheBriefShapesTheConversation:
 def _destinations_brief(any_number: bool = True) -> Any:
     """Read the fixture's brief: `support` (cold, warm), `front-desk` (refer), and any number."""
     from pbx_fixtures import BRIEF_CONTEXT_DESTINATIONS
-    from pipecat_siphon import parse_brief
+    from pipecat_siphon.pbx import parse_brief
 
     document = json.loads(BRIEF_CONTEXT_DESTINATIONS)
     document["context"]["any_number"] = any_number
@@ -4095,7 +4095,7 @@ class TestTransferOnABriefedCall:
     ) -> None:
         """No control plane, so no `CallResources`: the hold comes with the brief."""
         import agent_bot
-        from pipecat_siphon import VoiceSession, VoiceSessionClient
+        from pipecat_siphon.pbx import VoiceSession, VoiceSessionClient
 
         monkeypatch.setattr(agent_bot, "CALLER_LOOKUP_URL", "")
         monkeypatch.setattr(agent_bot, "WEATHER_ENABLED", False)
@@ -4122,7 +4122,7 @@ class TestCallerSessions:
     """A briefed caller's conversation outlives a media socket, as long as the session does."""
 
     def _held(self, pbx: Any, sessions: Any) -> Any:
-        from pipecat_siphon import VoiceSession, VoiceSessionClient
+        from pipecat_siphon.pbx import VoiceSession, VoiceSessionClient
 
         return sessions.hold(
             VoiceSession(VoiceSessionClient(pbx.url, PBX_SECRET), PBX_TOKEN, _destinations_brief())
@@ -4283,7 +4283,7 @@ class TestAWarmTransferOutlivesTheSocket:
         from fastapi.routing import APIWebSocketRoute
 
         import agent_bot
-        from pipecat_siphon import VoiceSessionClient
+        from pipecat_siphon.pbx import VoiceSessionClient
 
         held: list[Any] = []
 
@@ -4304,7 +4304,7 @@ class TestAWarmTransferOutlivesTheSocket:
 
 def _consult_brief() -> Any:
     from pbx_fixtures import BRIEF_CONSULT
-    from pipecat_siphon import parse_brief
+    from pipecat_siphon.pbx import parse_brief
 
     brief = parse_brief(BRIEF_CONSULT)
     assert brief is not None
@@ -4412,7 +4412,7 @@ class TestAWarmTransferAsked:
 
     def test_a_declined_consult_tells_the_model_why(self) -> None:
         import agent_bot
-        from pipecat_siphon import TransferResult
+        from pipecat_siphon.pbx import TransferResult
 
         why = agent_bot.pbx_transfer_failure(
             TransferResult(
@@ -4518,7 +4518,7 @@ class TestTheOutcomeIsReported:
         from pipecat.frames.frames import ErrorFrame
 
         import agent_bot
-        from pipecat_siphon import Failed, VoiceSession, VoiceSessionClient
+        from pipecat_siphon.pbx import Failed, VoiceSession, VoiceSessionClient
 
         TestObserverHook._stub_the_call(monkeypatch)
         handlers: dict[str, Any] = {}
@@ -5066,7 +5066,7 @@ class TestCallConfigurationLoader:
 
 def _facts_from(fixture: bytes) -> Any:
     import agent_bot
-    from pipecat_siphon import parse_brief
+    from pipecat_siphon.pbx import parse_brief
 
     brief = parse_brief(fixture)
     assert brief is not None
@@ -5125,7 +5125,7 @@ class TestTheNumbersOnTheCall:
 
     def test_a_withheld_inbound_caller_is_said_to_be_withheld(self) -> None:
         import agent_bot
-        from pipecat_siphon import ContextOrganisation
+        from pipecat_siphon.pbx import ContextOrganisation
 
         facts = agent_bot.CallFacts(
             organisation=ContextOrganisation(id="o", name="Example Office", time_zone="UTC"),
@@ -5145,7 +5145,7 @@ class TestTheNumbersOnTheCall:
     )
     def test_a_caller_number_that_is_not_one_never_reaches_the_prompt(self, number: str) -> None:
         import agent_bot
-        from pipecat_siphon import (
+        from pipecat_siphon.pbx import (
             CallContext,
             ContextCaller,
             ContextOrganisation,
@@ -5168,7 +5168,7 @@ class TestTheNumbersOnTheCall:
 
     def test_an_outbound_call_is_one_the_bot_placed(self) -> None:
         import agent_bot
-        from pipecat_siphon import ContextOrganisation
+        from pipecat_siphon.pbx import ContextOrganisation
 
         facts = agent_bot.CallFacts(
             organisation=ContextOrganisation(id="o", name="Example Office", time_zone="UTC"),
@@ -5214,7 +5214,7 @@ class TestTheNumbersOnTheCall:
     def test_a_national_form_that_is_not_digits_falls_back_to_e164(self, national: str) -> None:
         """Checked as 6 to 15 digits without a plus: the national form has the trunk prefix."""
         import agent_bot
-        from pipecat_siphon import CallContext, ContextCaller, ContextOrganisation
+        from pipecat_siphon.pbx import CallContext, ContextCaller, ContextOrganisation
 
         context = CallContext(
             organisation=ContextOrganisation(id="o", name="Example Office", time_zone="UTC"),
@@ -5236,7 +5236,7 @@ class TestTheNumbersOnTheCall:
 
     def test_the_numbers_follow_an_unknown_time_zone_too(self) -> None:
         import agent_bot
-        from pipecat_siphon import ContextOrganisation
+        from pipecat_siphon.pbx import ContextOrganisation
 
         facts = agent_bot.CallFacts(
             organisation=ContextOrganisation(id="o", name="Example Office", time_zone="Mars/Base"),
@@ -5253,7 +5253,7 @@ class TestCallFacts:
     def test_from_a_full_pbx_context(self) -> None:
         import agent_bot
         from pbx_fixtures import BRIEF_CONTEXT_FULL
-        from pipecat_siphon import parse_brief
+        from pipecat_siphon.pbx import parse_brief
 
         brief = parse_brief(BRIEF_CONTEXT_FULL)
         assert brief is not None
@@ -5266,7 +5266,7 @@ class TestCallFacts:
     def test_from_an_organisation_only_context(self) -> None:
         import agent_bot
         from pbx_fixtures import BRIEF_CONTEXT_ORGANISATION
-        from pipecat_siphon import parse_brief
+        from pipecat_siphon.pbx import parse_brief
 
         brief = parse_brief(BRIEF_CONTEXT_ORGANISATION)
         assert brief is not None
@@ -5277,7 +5277,7 @@ class TestCallFacts:
     def test_an_unset_reference_and_a_withheld_caller(self) -> None:
         import agent_bot
         from pbx_fixtures import BRIEF_CONTEXT_UNSET
-        from pipecat_siphon import parse_brief
+        from pipecat_siphon.pbx import parse_brief
 
         brief = parse_brief(BRIEF_CONTEXT_UNSET)
         assert brief is not None
@@ -5361,7 +5361,7 @@ class TestResolvingACallsConfiguration:
     async def test_a_briefed_call_takes_its_organisations(self, pbx: Any) -> None:
         import agent_bot
         from pbx_fixtures import BRIEF_CONTEXT_FULL
-        from pipecat_siphon import VoiceSession, VoiceSessionClient, parse_brief
+        from pipecat_siphon.pbx import VoiceSession, VoiceSessionClient, parse_brief
 
         brief = parse_brief(BRIEF_CONTEXT_FULL)
         assert brief is not None
@@ -5426,7 +5426,7 @@ class TestAConfigurationShapesTheCall:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import agent_bot
-        from pipecat_siphon import ContextOrganisation
+        from pipecat_siphon.pbx import ContextOrganisation
 
         monkeypatch.setattr(agent_bot, "LLM_PROVIDER", "local")
         configuration = agent_bot.CallConfiguration(
@@ -5453,7 +5453,7 @@ class TestAConfigurationShapesTheCall:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import agent_bot
-        from pipecat_siphon import ContextOrganisation
+        from pipecat_siphon.pbx import ContextOrganisation
 
         monkeypatch.setattr(agent_bot, "LLM_PROVIDER", "local")
         facts = agent_bot.CallFacts(

@@ -1,4 +1,4 @@
-"""Tests for `pipecat_siphon.voice_session`: a siphon-pbx voice session's brief and report.
+"""Tests for `pipecat_siphon.pbx.voice_session`: a siphon-pbx voice session's brief and report.
 
 The briefs come from `pbx_fixtures`, emitted by siphon-pbx's own serializer, and the report bodies
 are checked against the bytes its route was shown to accept, so a test here checks our reading of
@@ -36,7 +36,7 @@ from pbx_fixtures import (
     TRANSFER_TO_DESTINATION,
     TRANSFER_TO_NUMBER,
 )
-from pipecat_siphon import (
+from pipecat_siphon.pbx import (
     Accept,
     BriefOption,
     CallContext,
@@ -58,7 +58,7 @@ from pipecat_siphon import (
     parse_brief,
     session_token_from,
 )
-from pipecat_siphon.voice_session import (
+from pipecat_siphon.pbx.voice_session import (
     MAX_BRIEF_BYTES,
     MAX_REPORTED_OPTION,
     MAX_REPORTED_REASON,

@@ -572,7 +572,7 @@ failed. Each call reports once. After a report the service took, the bot waits u
 stream to close before ending the pipeline itself. After one it did not take, the bot ends the
 pipeline at once. A brief that is refused, unreachable within 2 s, or not the documented shape is
 logged, and the call is answered with the bot's own configuration. Neither the secret nor the token
-is logged. `pipecat_siphon.VoiceSessionClient` and `VoiceSession` are the same pieces for a bot of
+is logged. `pipecat_siphon.pbx.VoiceSessionClient` and `VoiceSession` are the same pieces for a bot of
 your own.
 
 **siphon-pbx** is one session service: a flow's voice block hands the call over and opens the
