@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-08
+
 ### Added
 
 - **Naming the instance that takes the call.** `VoiceSessionClient.ready` takes `connect`, the
