@@ -185,3 +185,30 @@ BRIEF_CONSULT = (
 # What a consult reports (the route's `Report::Accept` and `Report::Decline`).
 REPORT_ACCEPT = b'{"outcome":"accept"}'
 REPORT_DECLINE = b'{"outcome":"decline","reason":"in a meeting"}'
+
+# Placing a new call from a session, siphon-pbx 1.0.9's `/originate`. The requests were checked
+# to deserialize with a verbatim copy of the route's `OriginateBody` (`deny_unknown_fields`), and
+# the answers are what verbatim copies of its `202` body and `originate_refused` emitted, compiled
+# against its locked serde_json, which sorts keys (`crates/siphon-pbx-api/src/routes/voice.rs`).
+ORIGINATE_TO_DESTINATION = (
+    b'{"destination":"support","instructions":"Ask when they can call the customer back."}'
+)
+ORIGINATE_TO_NUMBER = b'{"number":"+15550123","instructions":"Remind them of the appointment."}'
+ORIGINATE_PLACED = b'{"placed":"b2b-00000000000000c1@example.invalid"}'
+ORIGINATE_UNKNOWN_DESTINATION = (
+    b'{"message":"billing is not a destination this call may be transferred to",'
+    b'"refused":"unknown_destination"}'
+)
+ORIGINATE_RATE_LIMITED = (
+    b'{"message":"the organisation has placed twenty calls in the last minute",'
+    b'"refused":"rate_limited","retry_after_secs":30}'
+)
+ORIGINATE_CALL_MOVED_ON = (
+    b'{"message":"the call ended or moved on before the request was read",'
+    b'"refused":"call_moved_on"}'
+)
+ORIGINATE_INVALID = b'{"message":"name exactly one of destination and number","refused":"invalid"}'
+ORIGINATE_NOT_ON_A_CONSULT = (
+    b'{"message":"a bot consulting a destination cannot ask for a call; report accept or decline",'
+    b'"refused":"not_on_a_consult"}'
+)

@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A bot can have siphon-pbx place a call.** `VoiceSession.originate` and
+  `VoiceSessionClient.originate` in `pipecat_siphon.pbx` post a destination from the brief, or a
+  number when the brief allows any, with the instructions the new call is for (siphon-pbx 1.0.9's
+  `/originate`). They never raise: an `OriginateResult` is `placed` with the new call's id,
+  `refused` with siphon-pbx's code and message (and `retry_after_secs` on `at_capacity` or
+  `rate_limited`), or `failed`. Placed means handed over, before anything rings, and the call it
+  was asked from carries on. A consult places no calls. The client waits 20 s, longer than the
+  15 s siphon-pbx holds the request, and cuts instructions at its 4,000-character limit.
+- **`call_someone` in the agent example.** A briefed call whose brief lists a destination reachable
+  `cold`, or allows any number, gets a `call_someone` tool, checked against the brief before
+  anything is sent; siphon-pbx authorises it as a `cold` transfer, so only those destinations are
+  offered. Its refusals reach the model as words it can say, and the new call arrives as an
+  ordinary briefed call.
+
 ## [0.7.4] - 2026-12-08
 
 ### Added

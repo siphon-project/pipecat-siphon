@@ -7,16 +7,18 @@ fetches the session's brief, `GET {pbx}/voice/sessions/{token}`, which says what
 When the conversation has a result it reports it, `POST {pbx}/voice/sessions/{token}/report`, so
 the flow leaves the block on the report instead of waiting out the deadline.
 
-Two more routes take the same token. A bot a Prepare bot block told about a call before it was
+More routes take the same token. A bot a Prepare bot block told about a call before it was
 answered says it is ready, `POST {pbx}/voice/sessions/{token}/ready`, and may ask for the call to
 be recorded. A bot on the call may stop its recording,
 `POST {pbx}/voice/sessions/{token}/recording/stop`, which is also the one route a token still
-takes after its transfer went through.
+takes after its transfer went through. And it may have a new call placed,
+`POST {pbx}/voice/sessions/{token}/originate`, which it then serves on a session of its own.
 
-Both routes take the bot's secret as a bearer, refuse anything carrying an `Origin` header (that is
-a browser), and answer every failure with the same bare 404. The shapes here are transcribed from
-siphon-pbx's own serde derives: `SessionBrief` (`siphon-pbx-core/src/voice_sessions.rs`), flattened
-into the route's `ServedBrief`, and the route's `Report` (`siphon-pbx-api/src/routes/voice.rs`).
+Every route takes the bot's secret as a bearer, refuses anything carrying an `Origin` header (that
+is a browser), and answers a token it does not know with the same bare 404. The shapes here are
+transcribed from siphon-pbx's own serde derives: `SessionBrief`
+(`siphon-pbx-core/src/voice_sessions.rs`), flattened into the route's `ServedBrief`, and the
+route's `Report`, `ReadyBody` and `OriginateBody` (`siphon-pbx-api/src/routes/voice.rs`).
 
 The PBX is untrusted input like the media socket: a brief that is not the documented shape reads as
 no brief, and nothing here raises on what the PBX sends.
@@ -58,6 +60,15 @@ RECORDING_STOP_TIMEOUT_SECONDS = 20.0
 """How long a request to stop the recording may take. siphon-pbx holds it until the call answers,
 for at most `STOP_RECORDING_ANSWER_DEADLINE`, 15 s, plus 5. A client that gave up first would tell
 the bot the recording kept running when it may have stopped."""
+
+ORIGINATE_TIMEOUT_SECONDS = 20.0
+"""How long a request to place a call may take. siphon-pbx answers once the call is handed to its
+originator, before anything rings, and holds the request for at most `ORIGINATE_ANSWER_DEADLINE`,
+15 s, plus 5. A client that gave up first would tell the bot no call was placed when one was."""
+
+MAX_ORIGINATE_INSTRUCTIONS = 4_000
+"""The longest instructions a placed call may carry: siphon-pbx's `MAX_VOICE_INSTRUCTIONS`, the most
+a block may give. It refuses longer ones (`422 invalid`), so they are cut here instead."""
 
 MAX_TRANSFER_SUMMARY = 1_000
 """The PBX cuts a transfer's summary to this many characters (`MAX_TRANSFER_SUMMARY`)."""
@@ -281,6 +292,121 @@ def _transfer_result_from(status: int, body: bytes) -> TransferResult:
         logger.error(f"the PBX could not read the transfer request: {reason} ({message})")
         return _transfer_failed("the PBX could not read the request")
     return _transfer_failed(f"the PBX answered HTTP {status}")
+
+
+OriginateOutcome = Literal["placed", "refused", "failed"]
+"""How a request to place a call ended: handed over to be placed (not yet answered), refused by
+siphon-pbx with its code, or not made at all."""
+
+
+@dataclass(frozen=True)
+class OriginateResult:
+    """What came of asking siphon-pbx to place a call.
+
+    `placed` names the new call: it rings and is answered later, on a session of its own. A refusal
+    carries siphon-pbx's code (`unknown_destination`, `rate_limited`, `call_moved_on`, ...), its
+    message, and on a limit how long to wait. `failed` is everything else, with a reason in
+    `message`. Whichever it is, the call it was asked from carries on as it was.
+
+    Parameters:
+        outcome: Outcome of the request.
+        call_id: The new call's id, when it was placed.
+        refused: siphon-pbx's code, when it refused.
+        message: siphon-pbx's message on a refusal, or what went wrong on a `failed` outcome.
+        retry_after_secs: How long to wait before asking again, on a refusal for a limit.
+
+    """
+
+    outcome: OriginateOutcome
+    call_id: str | None = None
+    refused: str | None = None
+    message: str | None = None
+    retry_after_secs: int | None = None
+
+    @property
+    def placed(self) -> bool:
+        """Whether the call was handed over to be placed.
+
+        Returns:
+            Whether the call was handed over to be placed.
+
+        """
+        return self.outcome == "placed"
+
+
+def _originate_failed(reason: str) -> OriginateResult:
+    return OriginateResult(outcome="failed", message=reason)
+
+
+def _seconds(value: Any) -> int | None:
+    """A count of seconds as a JSON body gives it, or None if it is not one."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
+def _header_seconds(value: str | None) -> int | None:
+    """A `Retry-After` header's count of seconds, or None for a date or anything else."""
+    if value is None or not value.isascii() or not value.isdecimal():
+        return None
+    return int(value)
+
+
+_ORIGINATE_REFUSALS = (403, 422, 429, 503)
+"""The statuses siphon-pbx refuses an originate with, each carrying a `refused` code: not allowed,
+a request it could not take, a limit (with `Retry-After`), and unavailable just now."""
+
+
+def _originate_result_from(
+    status: int, body: bytes, retry_after: str | None = None
+) -> OriginateResult:
+    """Read the originate route's answer: placed, refused, or else a failed request."""
+    try:
+        document = json.loads(body) if body else None
+    except (ValueError, UnicodeDecodeError):
+        document = None
+    if not isinstance(document, dict):
+        return _originate_failed(f"the PBX answered HTTP {status}")
+    if status == 202:
+        placed = document.get("placed")
+        if isinstance(placed, str) and placed:
+            return OriginateResult(outcome="placed", call_id=placed)
+        return _originate_failed("the PBX answered with no call")
+    refused = document.get("refused")
+    if status in _ORIGINATE_REFUSALS and isinstance(refused, str) and refused:
+        message = document.get("message")
+        wait = _seconds(document.get("retry_after_secs"))
+        if wait is None:
+            wait = _header_seconds(retry_after)
+        return OriginateResult(
+            outcome="refused",
+            refused=refused,
+            message=message if isinstance(message, str) else None,
+            retry_after_secs=wait,
+        )
+    return _originate_failed(f"the PBX answered HTTP {status}")
+
+
+def encode_originate(*, destination: str | None, number: str | None, instructions: str) -> bytes:
+    """Encode a request to place a call as the route's `OriginateBody` reads it.
+
+    One of destination and number, and the instructions, cut where siphon-pbx would refuse them
+    rather than have the call refused.
+
+    Args:
+        destination: Destination name listed in the brief, or None when naming a number.
+        number: Number to call, only when the brief allows it; otherwise None.
+        instructions: What the new call is for, as its brief will say.
+
+    Returns:
+        The request encoded as UTF-8 JSON bytes.
+
+    """
+    document: dict[str, str] = (
+        {"destination": destination} if destination is not None else {"number": number or ""}
+    )
+    document["instructions"] = instructions[:MAX_ORIGINATE_INSTRUCTIONS]
+    return json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
 
 
 def encode_transfer(
@@ -895,12 +1021,14 @@ class VoiceSessionClient:
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         transfer_timeout_seconds: float = TRANSFER_TIMEOUT_SECONDS,
         recording_stop_timeout_seconds: float = RECORDING_STOP_TIMEOUT_SECONDS,
+        originate_timeout_seconds: float = ORIGINATE_TIMEOUT_SECONDS,
     ) -> None:
         """Talk to the PBX at `base_url` (scheme and host, and a path prefix if it has one).
 
         `timeout_seconds` bounds a brief, a report and a ready; a transfer, which the PBX holds
         until its verdict, has `transfer_timeout_seconds`, and a recording stop, which it holds
-        until the call answers, `recording_stop_timeout_seconds`.
+        until the call answers, `recording_stop_timeout_seconds`; a request to place a call,
+        `originate_timeout_seconds`.
 
         Args:
             base_url: PBX URL: scheme and host, and a path prefix if it has one.
@@ -908,6 +1036,7 @@ class VoiceSessionClient:
             timeout_seconds: Timeout for fetching a brief and sending a report, in seconds.
             transfer_timeout_seconds: Timeout for waiting for a transfer verdict, in seconds.
             recording_stop_timeout_seconds: Timeout for a request to stop the recording, in seconds.
+            originate_timeout_seconds: Timeout for a request to place a call, in seconds.
 
         Raises:
             ValueError: If `base_url` is not http(s) with a host, or `secret` is empty.
@@ -926,6 +1055,9 @@ class VoiceSessionClient:
         )
         self._recording_stop_timeout = aiohttp.ClientTimeout(
             total=recording_stop_timeout_seconds, connect=timeout_seconds
+        )
+        self._originate_timeout = aiohttp.ClientTimeout(
+            total=originate_timeout_seconds, connect=timeout_seconds
         )
 
     def _session_url(self, token: str) -> str:
@@ -1166,6 +1298,66 @@ class VoiceSessionClient:
         )
         return result
 
+    async def originate(
+        self,
+        token: str,
+        *,
+        destination: str | None = None,
+        number: str | None = None,
+        instructions: str,
+    ) -> OriginateResult:
+        """Ask the PBX to place a new call, served by this bot on its own session. Never raises.
+
+        Exactly one of `destination` (a name the brief listed, which siphon-pbx checks as it would
+        a `cold` transfer) and `number` (only when the brief allows any), and non-blank
+        `instructions`: what the new call is for, which its brief will say. The answer comes once
+        the call is handed over, before anything rings; the call this was asked from is untouched.
+
+        Args:
+            token: Session token supplied by the dial-in.
+            destination: Destination name listed in the brief, or None when naming a number.
+            number: Number to call, only when the brief allows it; otherwise None.
+            instructions: What the new call is for.
+
+        Returns:
+            What came of the request.
+
+        """
+        if (destination is None) == (number is None):
+            logger.error("a call to place names exactly one of a destination and a number")
+            return _originate_failed("the request named neither or both of destination and number")
+        if not instructions.strip():
+            # siphon-pbx would place it, and the bot on the new call would not know why it called.
+            logger.error("a call to place needs instructions")
+            return _originate_failed("the request had no instructions for the new call")
+        body = encode_originate(destination=destination, number=number, instructions=instructions)
+        target = f"destination {destination!r}" if destination is not None else "a number"
+        try:
+            async with (
+                aiohttp.ClientSession(timeout=self._originate_timeout) as session,
+                session.post(
+                    f"{self._session_url(token)}/originate",
+                    data=body,
+                    headers={**self._headers, "Content-Type": "application/json"},
+                    allow_redirects=False,
+                ) as reply,
+            ):
+                status = reply.status
+                retry_after = reply.headers.get("Retry-After")
+                answer = await _read_at_most(reply, MAX_BRIEF_BYTES)
+        except TimeoutError:
+            logger.warning(f"the PBX did not answer the call to {target} in time")
+            return _originate_failed("the PBX did not answer in time")
+        except aiohttp.ClientError as error:
+            logger.warning(f"the PBX could not be reached to call {target}: {type(error).__name__}")
+            return _originate_failed("the PBX could not be reached")
+        result = _originate_result_from(status, answer, retry_after)
+        logger.info(
+            f"call to {target}: {result.outcome}"
+            + (f" ({result.refused})" if result.refused else "")
+        )
+        return result
+
 
 class VoiceSession:
     """One call's session: its brief, and the one report the PBX will act on.
@@ -1280,6 +1472,37 @@ class VoiceSession:
             if result.completed:
                 self._transferred = True
             return result
+
+    async def originate(
+        self, *, destination: str | None = None, number: str | None = None, instructions: str
+    ) -> OriginateResult:
+        """Ask for a new call to be placed, unless this session is a consult or has ended.
+
+        This call is left as it was: placing another reports nothing on it. Not held under the
+        report lock, since it moves this call nowhere.
+
+        Args:
+            destination: Destination name listed in the brief, or None when naming a number.
+            number: Number to call, only when the brief allows it; otherwise None.
+            instructions: What the new call is for.
+
+        Returns:
+            What came of the request.
+
+        """
+        if self.brief.kind != "call":
+            logger.error("a consult session cannot place calls; not asking for one")
+            return OriginateResult(
+                outcome="refused",
+                refused="not_on_a_consult",
+                message="a consult cannot place calls",
+            )
+        if self._transferred or self._reported is not None:
+            logger.info("this call's session has already ended; not placing a call from it")
+            return _originate_failed("this call has already been passed on")
+        return await self._client.originate(
+            self._token, destination=destination, number=number, instructions=instructions
+        )
 
     async def stop_recording(self) -> RecordingStopResult:
         """Ask for the call's recording to be stopped, also after the caller was transferred.

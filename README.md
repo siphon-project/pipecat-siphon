@@ -583,7 +583,10 @@ has the caller's own phone call it, and `warm` asks the destination first while 
 For a warm transfer siphon-pbx dials the bot again on a second session, a *consult*
 (`kind: consult`), whose only tools are `accept_transfer` and `decline_transfer`. The caller's socket
 closes while the destination is asked; if it does not take the call, the caller comes back on the
-same session, and the bot carries on the same conversation and tells them why.
+same session, and the bot carries on the same conversation and tells them why. The same brief
+gives the model a `call_someone` tool, which has siphon-pbx place a new call (to a destination
+reachable `cold`, or a number when any is allowed) with instructions the bot on it will be briefed
+with; this call carries on, and the model tells the caller the call is being made, not answered.
 
 **Your own session service** is the other. Anything that sits beside the SIPhon SIP engine
 (siphon-sip) and knows something about the caller (a CRM, a ticket system, an account lookup) can
@@ -661,6 +664,7 @@ await session.report(Finished())  # once; any later report is dropped
 | `client.fetch_brief(token)` | `GET /voice/sessions/{token}` | the instructions, options, deadline and context; `None` on any failure |
 | `session.report(...)` | `POST .../report` | `Chose`, `Finished`, `Failed`, and on a consult `Accept` or `Decline`; sent once |
 | `session.transfer(...)` | `POST .../transfer` | a `cold`, `warm` or `refer` transfer to a destination the brief lists, held until the verdict |
+| `session.originate(...)` | `POST .../originate` | a new call to a destination the brief lists (as a `cold` transfer would reach it) or a number, which this bot then serves on a session of its own; answered once it is handed over, before it rings |
 | `session.stop_recording()` | `POST .../recording/stop` | stops the call's recording, also after a completed transfer, until hangup |
 | `client.ready(token, record=False, connect=None)` | `POST .../ready` | for a bot a Prepare bot block told about the call before it was answered |
 
