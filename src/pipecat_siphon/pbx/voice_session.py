@@ -7,6 +7,12 @@ fetches the session's brief, `GET {pbx}/voice/sessions/{token}`, which says what
 When the conversation has a result it reports it, `POST {pbx}/voice/sessions/{token}/report`, so
 the flow leaves the block on the report instead of waiting out the deadline.
 
+Two more routes take the same token. A bot a Prepare bot block told about a call before it was
+answered says it is ready, `POST {pbx}/voice/sessions/{token}/ready`, and may ask for the call to
+be recorded. A bot on the call may stop its recording,
+`POST {pbx}/voice/sessions/{token}/recording/stop`, which is also the one route a token still
+takes after its transfer went through.
+
 Both routes take the bot's secret as a bearer, refuse anything carrying an `Origin` header (that is
 a browser), and answer every failure with the same bare 404. The shapes here are transcribed from
 siphon-pbx's own serde derives: `SessionBrief` (`siphon-pbx-core/src/voice_sessions.rs`), flattened
@@ -47,6 +53,11 @@ TRANSFER_TIMEOUT_SECONDS = 220.0
 `TRANSFER_ANSWER_DEADLINE`: 210 s, for a warm transfer that rings for up to 120 s and consults for
 up to 60, plus 30. A client that gave up first would tell the bot a transfer failed that then went
 through."""
+
+RECORDING_STOP_TIMEOUT_SECONDS = 20.0
+"""How long a request to stop the recording may take. siphon-pbx holds it until the call answers,
+for at most `STOP_RECORDING_ANSWER_DEADLINE`, 15 s, plus 5. A client that gave up first would tell
+the bot the recording kept running when it may have stopped."""
 
 MAX_TRANSFER_SUMMARY = 1_000
 """The PBX cuts a transfer's summary to this many characters (`MAX_TRANSFER_SUMMARY`)."""
@@ -295,6 +306,94 @@ def encode_transfer(
     document["mode"] = mode
     document["summary"] = summary[:MAX_TRANSFER_SUMMARY]
     return json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def encode_ready(*, record: bool) -> bytes:
+    """Encode a ready as the route's `ReadyBody` (`deny_unknown_fields`) reads it.
+
+    `record` is sent only when it is asked for: absent reads as `false` on the PBX, as it does on a
+    release from before it existed.
+
+    Args:
+        record: Whether the bot asks for the call to be recorded.
+
+    Returns:
+        The ready body encoded as UTF-8 JSON bytes.
+
+    """
+    document: dict[str, bool] = {"record": True} if record else {}
+    return json.dumps(document, separators=(",", ":")).encode()
+
+
+RecordingStopOutcome = Literal[
+    "stopped",
+    "already_stopped",
+    "no_recording",
+    "engine_refused",
+    "not_answered",
+    "call_moved_on",
+    "not_on_a_consult",
+    "failed",
+]
+"""How a request to stop the recording ended. All but `failed` are siphon-pbx's own answers:
+
+`stopped` (it was running and has stopped; what it recorded is kept), `already_stopped`,
+`no_recording` (the call is not being recorded), `engine_refused` (the media engine would not stop
+it, so it may still be running; ask again), `not_answered` and `call_moved_on` (the call did not
+answer in time, or ended first, its recording with it), and `not_on_a_consult` (a `403`: a consult
+has no recording). `failed` is anything else: the PBX could not be reached or said something this
+does not read."""
+
+_RECORDING_STOP_ANSWERS: dict[int, tuple[RecordingStopOutcome, ...]] = {
+    200: ("already_stopped", "no_recording"),
+    403: ("not_on_a_consult",),
+    503: ("engine_refused", "not_answered", "call_moved_on"),
+}
+
+
+@dataclass(frozen=True)
+class RecordingStopResult:
+    """What came of a request to stop the call's recording: the outcome, and the PBX's message.
+
+    Parameters:
+        outcome: Outcome of the request.
+        message: The PBX's message, where it sent one, or what went wrong on a `failed` outcome.
+
+    """
+
+    outcome: RecordingStopOutcome
+    message: str | None = None
+
+    @property
+    def stopped(self) -> bool:
+        """Whether this request stopped a recording that was running.
+
+        Returns:
+            Whether this request stopped a recording that was running.
+
+        """
+        return self.outcome == "stopped"
+
+
+def _recording_stop_result_from(status: int, body: bytes) -> RecordingStopResult:
+    """Read the recording stop route's answer, or else a failed request."""
+    try:
+        document = json.loads(body) if body else None
+    except (ValueError, UnicodeDecodeError):
+        document = None
+    if not isinstance(document, dict):
+        return RecordingStopResult(outcome="failed", message=f"the PBX answered HTTP {status}")
+    if status == 200 and document.get("stopped") is True:
+        return RecordingStopResult(outcome="stopped")
+    message = document.get("message")
+    message = message if isinstance(message, str) else None
+    reason = document.get("reason")
+    for outcome in _RECORDING_STOP_ANSWERS.get(status, ()):
+        if reason == outcome:
+            return RecordingStopResult(outcome=outcome, message=message)
+    return RecordingStopResult(
+        outcome="failed", message=f"the PBX answered HTTP {status} with no outcome this bot knows"
+    )
 
 
 @dataclass(frozen=True)
@@ -716,17 +815,20 @@ class VoiceSessionClient:
         *,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         transfer_timeout_seconds: float = TRANSFER_TIMEOUT_SECONDS,
+        recording_stop_timeout_seconds: float = RECORDING_STOP_TIMEOUT_SECONDS,
     ) -> None:
         """Talk to the PBX at `base_url` (scheme and host, and a path prefix if it has one).
 
-        `timeout_seconds` bounds a brief and a report; a transfer, which the PBX holds until its
-        verdict, has `transfer_timeout_seconds`.
+        `timeout_seconds` bounds a brief, a report and a ready; a transfer, which the PBX holds
+        until its verdict, has `transfer_timeout_seconds`, and a recording stop, which it holds
+        until the call answers, `recording_stop_timeout_seconds`.
 
         Args:
             base_url: PBX URL: scheme and host, and a path prefix if it has one.
             secret: The bot's bearer secret.
             timeout_seconds: Timeout for fetching a brief and sending a report, in seconds.
             transfer_timeout_seconds: Timeout for waiting for a transfer verdict, in seconds.
+            recording_stop_timeout_seconds: Timeout for a request to stop the recording, in seconds.
 
         Raises:
             ValueError: If `base_url` is not http(s) with a host, or `secret` is empty.
@@ -742,6 +844,9 @@ class VoiceSessionClient:
         self._timeout = aiohttp.ClientTimeout(total=timeout_seconds)
         self._transfer_timeout = aiohttp.ClientTimeout(
             total=transfer_timeout_seconds, connect=timeout_seconds
+        )
+        self._recording_stop_timeout = aiohttp.ClientTimeout(
+            total=recording_stop_timeout_seconds, connect=timeout_seconds
         )
 
     def _session_url(self, token: str) -> str:
@@ -879,6 +984,85 @@ class VoiceSessionClient:
         )
         return result
 
+    async def ready(self, token: str, *, record: bool = False) -> bool:
+        """Say the bot is ready for the call a Prepare bot block told it about. Never raises.
+
+        With `record` the bot asks for the call to be recorded: the block leaves by `ready_record`
+        when the flow connected that port, and by `ready` otherwise, so True says the call goes on,
+        not that it is recorded.
+
+        Args:
+            token: Session token the prepare request named.
+            record: Whether the bot asks for the call to be recorded.
+
+        Returns:
+            True only when the PBX took it, for a call it was preparing.
+
+        """
+        what = "ready, asking to record" if record else "ready"
+        try:
+            async with (
+                aiohttp.ClientSession(timeout=self._timeout) as session,
+                session.post(
+                    f"{self._session_url(token)}/ready",
+                    data=encode_ready(record=record),
+                    headers={**self._headers, "Content-Type": "application/json"},
+                    allow_redirects=False,
+                ) as reply,
+            ):
+                status = reply.status
+        except TimeoutError:
+            logger.warning(f"the PBX did not answer {what} in time")
+            return False
+        except aiohttp.ClientError as error:
+            logger.warning(f"the PBX could not be reached to say {what}: {type(error).__name__}")
+            return False
+        if status != 204:
+            # A call already handed on, or released, is no longer being prepared: the bare 404.
+            logger.info(f"the PBX did not take {what}: HTTP {status}")
+            return False
+        logger.info(f"told the PBX: {what}")
+        return True
+
+    async def stop_recording(self, token: str) -> RecordingStopResult:
+        """Ask the PBX to stop the call's recording, and wait for the answer. Never raises.
+
+        Still taken after a transfer that completed, until the call hangs up: the stop reaches the
+        bridged call that now carries the recording. Every way this can go wrong reads as a
+        `failed` result.
+
+        Args:
+            token: Session token supplied by the dial-in.
+
+        Returns:
+            What came of the request.
+
+        """
+        try:
+            async with (
+                aiohttp.ClientSession(timeout=self._recording_stop_timeout) as session,
+                session.post(
+                    f"{self._session_url(token)}/recording/stop",
+                    headers=self._headers,
+                    allow_redirects=False,
+                ) as reply,
+            ):
+                status = reply.status
+                answer = await _read_at_most(reply, MAX_BRIEF_BYTES)
+        except TimeoutError:
+            logger.warning("the PBX did not answer the request to stop the recording in time")
+            return RecordingStopResult(outcome="failed", message="no answer came back in time")
+        except aiohttp.ClientError as error:
+            logger.warning(
+                f"the PBX could not be reached to stop the recording: {type(error).__name__}"
+            )
+            return RecordingStopResult(outcome="failed", message="the PBX could not be reached")
+        result = _recording_stop_result_from(status, answer)
+        logger.info(
+            f"recording stop: {result.outcome}" + (f" ({result.message})" if result.message else "")
+        )
+        return result
+
 
 class VoiceSession:
     """One call's session: its brief, and the one report the PBX will act on.
@@ -993,3 +1177,21 @@ class VoiceSession:
             if result.completed:
                 self._transferred = True
             return result
+
+    async def stop_recording(self) -> RecordingStopResult:
+        """Ask for the call's recording to be stopped, also after the caller was transferred.
+
+        Not held under the report lock: it moves no call on, so it neither waits for a transfer's
+        verdict nor stops once the session has ended here. Whether the token still takes it is the
+        PBX's to say: after a completed transfer it does, until the call hangs up.
+
+        Returns:
+            What came of the request.
+
+        """
+        if self.brief.kind != "call":
+            logger.error("a consult session has no recording to stop; not asking")
+            return RecordingStopResult(
+                outcome="not_on_a_consult", message="a consult has no recording to stop"
+            )
+        return await self._client.stop_recording(self._token)

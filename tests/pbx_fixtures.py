@@ -127,6 +127,32 @@ TRANSFER_BAD_REQUEST = (
     b'{"reason":"bad_request","message":"name exactly one of destination and number"}'
 )
 
+# A ready and a recording stop's answers, siphon-pbx 1.0.9 (#510). The ready bodies were checked to
+# deserialize with a verbatim copy of the route's `ReadyBody` derive (`deny_unknown_fields`), and
+# the answers are what a verbatim copy of `recording_answer` emitted, both compiled against its
+# locked serde_json, which sorts keys (`crates/siphon-pbx-api/src/routes/voice.rs` and
+# `voice_recording.rs`).
+READY = b"{}"
+READY_RECORD = b'{"record":true}'
+RECORDING_STOPPED = b'{"stopped":true}'
+RECORDING_ALREADY_STOPPED = b'{"reason":"already_stopped","stopped":false}'
+RECORDING_NONE = b'{"reason":"no_recording","stopped":false}'
+RECORDING_ENGINE_REFUSED = (
+    b'{"message":"the engine is draining","reason":"engine_refused","stopped":false}'
+)
+RECORDING_CALL_MOVED_ON = (
+    b'{"message":"the call ended or moved on before the request was read",'
+    b'"reason":"call_moved_on","stopped":false}'
+)
+RECORDING_NOT_ANSWERED = (
+    b'{"message":"the call did not answer the request in time","reason":"not_answered",'
+    b'"stopped":false}'
+)
+RECORDING_NOT_ON_A_CONSULT = (
+    b'{"message":"a bot consulting a destination has no recording to stop",'
+    b'"reason":"not_on_a_consult"}'
+)
+
 # A consult brief (siphon-pbx #285, `kind: consult`), from siphon-pbx's own e2e fixture
 # (`deploy/e2e/voice-consult-brief.fixture.json`), keys as it publishes them: the original caller's
 # context, no destinations, and the summary the caller's bot sent.

@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Stopping the call's recording.** `VoiceSessionClient.stop_recording` and
+  `VoiceSession.stop_recording` in `pipecat_siphon.pbx` ask siphon-pbx (1.0.9 and later) to stop
+  the call's recording, and return a `RecordingStopResult` with each of its answers, or `failed`.
+  The session's stop keeps working after a completed transfer, because
+  siphon-pbx keeps the token alive for this one route until hangup, and it does not wait behind a
+  transfer still in flight. The client waits 20 s,
+  longer than the 15 s siphon-pbx holds the request.
+- **Ready, with or without recording.** `VoiceSessionClient.ready(token, record=False)` tells
+  siphon-pbx that a bot a Prepare bot block told about a call is ready. `record=True` sends
+  `{"record":true}`, and the block leaves by `ready_record` when the flow connected that port, by
+  `ready` otherwise.
+
 ### Changed
 
 - **The siphon-pbx voice session client is in `pipecat_siphon.pbx`.** The brief, report and

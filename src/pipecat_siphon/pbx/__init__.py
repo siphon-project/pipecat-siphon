@@ -1,4 +1,4 @@
-"""Talking to siphon-pbx about a call: the brief a bot is handed, its report, and a transfer.
+"""Talking to siphon-pbx about a call: the brief, a report, a transfer, ready, recording stop.
 
 A siphon-pbx flow hands a call to a voice bot and opens a session for it. Everything here speaks
 that session's routes. It needs nothing beyond aiohttp, which pipecat-ai already requires.
@@ -16,6 +16,8 @@ from pipecat_siphon.pbx.voice_session import (
     Decline,
     Failed,
     Finished,
+    RecordingStopOutcome,
+    RecordingStopResult,
     Report,
     SessionBrief,
     SessionKind,
@@ -25,6 +27,7 @@ from pipecat_siphon.pbx.voice_session import (
     TransferResult,
     VoiceSession,
     VoiceSessionClient,
+    encode_ready,
     encode_report,
     encode_transfer,
     parse_brief,
@@ -44,6 +47,8 @@ __all__ = [
     "Decline",
     "Failed",
     "Finished",
+    "RecordingStopOutcome",
+    "RecordingStopResult",
     "Report",
     "SessionBrief",
     "SessionKind",
@@ -53,6 +58,7 @@ __all__ = [
     "TransferResult",
     "VoiceSession",
     "VoiceSessionClient",
+    "encode_ready",
     "encode_report",
     "encode_transfer",
     "parse_brief",
