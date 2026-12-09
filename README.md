@@ -663,7 +663,7 @@ await session.report(Finished())  # once; any later report is dropped
 |---|---|---|
 | `client.fetch_brief(token)` | `GET /voice/sessions/{token}` | the instructions, options, deadline and context; `None` on any failure |
 | `session.report(...)` | `POST .../report` | `Chose`, `Finished`, `Failed`, and on a consult `Accept` or `Decline`; sent once |
-| `session.transfer(...)` | `POST .../transfer` | a `cold`, `warm` or `refer` transfer to a destination the brief lists, held until the verdict |
+| `session.transfer(..., connect=None)` | `POST .../transfer` | a `cold`, `warm` or `refer` transfer to a destination the brief lists, held until the verdict |
 | `session.originate(...)` | `POST .../originate` | a new call to a destination the brief lists (as a `cold` transfer would reach it) or a number, which this bot then serves on a session of its own; answered once it is handed over, before it rings |
 | `session.stop_recording()` | `POST .../recording/stop` | stops the call's recording, also after a completed transfer, until hangup |
 | `client.ready(token, record=False, connect=None)` | `POST .../ready` | for a bot a Prepare bot block told about the call before it was answered |
@@ -686,6 +686,16 @@ gives each pod a stable DNS name under one domain (`bot-0.bots.example.svc.clust
 and that domain is the bot's `instance_domain`; each pod passes its own address. Only calls that go
 through a Prepare bot block are steered this way: a call handed straight to a voice block goes to
 the bot's configured address.
+
+A warm transfer takes the same `connect` (siphon-pbx 1.0.10): the address of the instance that holds
+the caller. siphon-pbx places the consult there, with its own token, and gives the caller back to
+that instance after a decline or no answer, so the consult and the return land where the call's
+state is, also for a call that never went through a Prepare bot block. Left out, the consult goes
+to the instance the ready named, or else the configured address. It is for `warm` only: with
+`cold` or `refer`, or when it is not a `ws://` or `wss://` address, the transfer is refused here as
+a `TransferResult` of `connect_refused` and nothing is sent; an address the PBX will not take is
+`connect_refused` with its reason, and the caller is still with the bot either way. A PBX before
+1.0.10 does not know the field and refuses the request, so leave it out against one.
 
 `stop_recording` stops what a Record step or the organisation's default recording started; what was
 recorded up to then is kept. Its `RecordingStopResult` says `stopped`, `already_stopped` or

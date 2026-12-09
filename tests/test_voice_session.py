@@ -53,9 +53,11 @@ from pbx_fixtures import (
     REPORT_FINISHED,
     TRANSFER_BAD_REQUEST,
     TRANSFER_NO_ANSWER,
+    TRANSFER_REFUSED_CONNECT_NOT_WARM,
     TRANSFER_REFUSED_WARM,
     TRANSFER_TO_DESTINATION,
     TRANSFER_TO_NUMBER,
+    TRANSFER_WARM_CONNECT,
 )
 from pipecat_siphon.pbx import (
     Accept,
@@ -74,6 +76,7 @@ from pipecat_siphon.pbx import (
     RecordingStopResult,
     SessionBrief,
     TransferDestination,
+    TransferMode,
     TransferResult,
     VoiceSession,
     VoiceSessionClient,
@@ -780,6 +783,97 @@ class TestTransfer:
         result = await VoiceSessionClient(pbx.url, SECRET).transfer(TOKEN, mode="cold", **where)
         assert result.outcome == "failed"
         assert pbx.requests == []
+
+
+class TestTransferConnect:
+    """A warm transfer may name the bot instance that holds the caller (siphon-pbx 1.0.10, #523).
+
+    The PBX places the consult there and gives the caller back to it after a decline, so a bot
+    behind a load balancer keeps the call in the one process that knows it.
+    """
+
+    def test_the_request_carries_connect_only_when_given(self) -> None:
+        with_connect = encode_transfer(
+            destination="support", number=None, mode="warm", summary="an order", connect=INSTANCE
+        )
+        assert with_connect == TRANSFER_WARM_CONNECT
+        assert "connect" not in json.loads(
+            encode_transfer(destination="support", number=None, mode="warm", summary="an order")
+        )
+
+    async def test_a_warm_transfer_sends_the_instance(self, pbx: FakePbx) -> None:
+        result = await VoiceSessionClient(pbx.url, SECRET).transfer(
+            TOKEN, destination="support", mode="warm", summary="an order", connect=INSTANCE
+        )
+        assert result.completed
+        (request,) = pbx.requests
+        assert request["body"] == TRANSFER_WARM_CONNECT
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            TRANSFER_REFUSED_CONNECT_NOT_WARM,
+            READY_REFUSED_NOT_WEBSOCKET,
+            READY_REFUSED_TRANSPORT,
+            READY_REFUSED_OUTSIDE_DOMAIN,
+            READY_REFUSED_NO_DOMAIN,
+        ],
+    )
+    async def test_a_refused_connect_says_why(self, pbx: FakePbx, body: bytes) -> None:
+        """A `422`: nothing was placed and the caller is still with the bot."""
+        pbx.transfer_status = 422
+        pbx.transfer_body = body
+        result = await VoiceSessionClient(pbx.url, SECRET).transfer(
+            TOKEN, destination="support", mode="warm", connect=INSTANCE
+        )
+        assert result == TransferResult(
+            outcome="connect_refused", reason=json.loads(body)["reason"]
+        )
+        assert not result.completed
+
+    @pytest.mark.parametrize("body", [b"", b"not json", b'{"reason":7}', b"[]"])
+    async def test_a_422_without_a_reason_is_a_failed_transfer(
+        self, pbx: FakePbx, body: bytes
+    ) -> None:
+        pbx.transfer_status = 422
+        pbx.transfer_body = body
+        result = await VoiceSessionClient(pbx.url, SECRET).transfer(
+            TOKEN, destination="support", mode="warm", connect=INSTANCE
+        )
+        assert result.outcome == "failed"
+
+    @pytest.mark.parametrize("mode", ["cold", "refer"])
+    async def test_connect_on_any_other_mode_is_refused_here(
+        self, pbx: FakePbx, mode: TransferMode
+    ) -> None:
+        """The PBX would refuse it too; asking would only cost the caller a round trip."""
+        result = await VoiceSessionClient(pbx.url, SECRET).transfer(
+            TOKEN, destination="support", mode=mode, connect=INSTANCE
+        )
+        assert result == TransferResult(
+            outcome="connect_refused", reason="connect is only for a warm transfer"
+        )
+        assert pbx.requests == []
+
+    @pytest.mark.parametrize(
+        "connect", ["https://bot-1.bots.example.com/stream", "bot-1:9001", "wss://", "ws:///x"]
+    )
+    async def test_a_connect_that_is_not_a_websocket_address_is_refused_here(
+        self, pbx: FakePbx, connect: str
+    ) -> None:
+        result = await VoiceSessionClient(pbx.url, SECRET).transfer(
+            TOKEN, destination="support", mode="warm", connect=connect
+        )
+        assert result.outcome == "connect_refused"
+        assert pbx.requests == []
+
+    async def test_the_session_passes_the_instance_on(self, pbx: FakePbx) -> None:
+        session = VoiceSession(VoiceSessionClient(pbx.url, SECRET), TOKEN, _parsed(BRIEF_MENU))
+        result = await session.transfer(
+            destination="support", mode="warm", summary="an order", connect=INSTANCE
+        )
+        assert result.completed
+        assert pbx.requests[0]["body"] == TRANSFER_WARM_CONNECT
 
 
 class TestSessionTransfer:
