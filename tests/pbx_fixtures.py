@@ -233,3 +233,19 @@ ORIGINATE_NOT_ON_A_CONSULT = (
     b'{"message":"a bot consulting a destination cannot ask for a call; report accept or decline",'
     b'"refused":"not_on_a_consult"}'
 )
+
+# A call placed through the API with a label (siphon-pbx 1.0.10, #526): `external_ref` at the top
+# level of the brief, beside `context` and not inside it. The bytes siphon-pbx-core's own
+# `SessionBrief` serializer emitted at v1.0.10 (ee7d6b5), from its `brief_for` test helper with the
+# label, an outbound direction and no options set, compiled in a scratch checkout outside this repo.
+BRIEF_PLACED_CALL = (
+    b'{"call_id":"placed-00000000000000e1@example.invalid","instructions":"Confirm the deliver'
+    b'y window.","options":[],"deadline_secs":60,"media":"engine_turns","audio":{"echo_cancell'
+    b'ation":true,"echo_delay_search_ms":256,"echo_long_tail":false,"echo_residual_suppression'
+    b'":false,"noise_suppression":true,"ws_vad":true,"ws_vad_engine":"neural","ws_vad_min_spee'
+    b'ch_ms":100,"ws_vad_threshold":1000000,"ws_vad_hangover_ms":200,"ws_barge_in":true,"ws_sa'
+    b'mple_rate":16000},"context":{"version":1,"organisation":{"id":"11111111-1111-1111-1111-1'
+    b'11111111111","external_ref":null,"name":"Example Office","time_zone":"Europe/Amsterdam",'
+    b'"locale":null},"direction":"outbound","destinations":[],"any_number":false},"kind":"call'
+    b'","external_ref":"order-1234"}'
+)

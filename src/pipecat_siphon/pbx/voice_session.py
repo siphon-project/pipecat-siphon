@@ -73,6 +73,9 @@ a block may give. It refuses longer ones (`422 invalid`), so they are cut here i
 MAX_TRANSFER_SUMMARY = 1_000
 """The PBX cuts a transfer's summary to this many characters (`MAX_TRANSFER_SUMMARY`)."""
 
+MAX_EXTERNAL_REF = 128
+"""The longest label a placed call carries, in characters (siphon-pbx's `MAX_EXTERNAL_REF`)."""
+
 _DEADLINE_MAXIMUM = 65535
 """`deadline_secs` is a `u16` on the PBX side."""
 
@@ -671,6 +674,7 @@ class SessionBrief:
         context: Call context, or None when absent, disabled, or unreadable.
         kind: Whether the session serves a caller or consults a transfer destination.
         summary: On a consult, what the caller's bot said the call is about.
+        external_ref: On a call placed through the API, the label its caller gave it.
 
     """
 
@@ -685,6 +689,10 @@ class SessionBrief:
     kind: SessionKind = "call"
     # On a consult, what the caller's bot said the call is about, to tell the destination.
     summary: str | None = None
+    # On a call placed through the API (siphon-pbx 1.0.10), the label its caller gave it, so the bot
+    # finds what was set up for the call before it was placed. Not the organisation's own
+    # `external_ref` in `context`, which is a different value. None for every other call.
+    external_ref: str | None = None
 
 
 @dataclass(frozen=True)
@@ -901,6 +909,25 @@ def parse_context(value: Any) -> CallContext | None:
         return None
 
 
+def _external_ref_from(value: Any) -> str | None:
+    """A placed call's label, held to the rule siphon-pbx checks it by (`check_external_ref`).
+
+    A label the PBX would have refused reads as None rather than failing the brief: without the
+    brief the placed call would have no bot at all, and a bot without its label can still say so.
+    """
+    if value is None:
+        return None
+    if (
+        not isinstance(value, str)
+        or not 1 <= len(value) <= MAX_EXTERNAL_REF
+        or not all(" " <= character <= "~" for character in value)
+        or value != value.strip(" ")
+    ):
+        logger.warning("the brief's external_ref is not one siphon-pbx sends; serving without it")
+        return None
+    return value
+
+
 def parse_brief(raw: bytes | str) -> SessionBrief | None:
     """Read a brief as the PBX serves it, or None if it is not one. Never raises.
 
@@ -956,6 +983,7 @@ def parse_brief(raw: bytes | str) -> SessionBrief | None:
         context=parse_context(document.get("context")),
         kind=kind,
         summary=summary,
+        external_ref=_external_ref_from(document.get("external_ref")),
     )
 
 
