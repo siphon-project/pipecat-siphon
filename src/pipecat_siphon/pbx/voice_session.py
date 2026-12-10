@@ -216,11 +216,20 @@ class TransferDestination:
 
 
 TransferOutcome = Literal[
-    "completed", "declined", "no_answer", "busy", "refused", "failed", "not_allowed"
+    "completed",
+    "declined",
+    "no_answer",
+    "busy",
+    "refused",
+    "failed",
+    "not_allowed",
+    "connect_refused",
 ]
 """How a transfer request ended. The first six are siphon-pbx's verdicts (`TransferVerdict`); the
 caller is with the destination only after `completed`, and still with the bot after the rest.
-`not_allowed` is a `403`: the PBX placed nothing, and its message says why."""
+`not_allowed` is a `403`: the PBX placed nothing, and its message says why. `connect_refused` is a
+`422` (siphon-pbx 1.0.10): the named instance was not one the PBX would place the consult on, or
+`connect` came with a mode other than `warm`; nothing was placed, and `reason` says why."""
 
 _TRANSFER_VERDICTS: tuple[TransferOutcome, ...] = (
     "completed",
@@ -281,6 +290,8 @@ def _transfer_result_from(status: int, body: bytes) -> TransferResult:
                 return TransferResult(outcome=verdict, reason=reason)
         return _transfer_failed("the PBX answered with no verdict this bot knows")
     message = document.get("message")
+    if status == 422 and reason is not None:
+        return TransferResult(outcome="connect_refused", reason=reason)
     if status == 403 and reason is not None:
         return TransferResult(
             outcome="not_allowed",
@@ -410,17 +421,25 @@ def encode_originate(*, destination: str | None, number: str | None, instruction
 
 
 def encode_transfer(
-    *, destination: str | None, number: str | None, mode: TransferMode, summary: str
+    *,
+    destination: str | None,
+    number: str | None,
+    mode: TransferMode,
+    summary: str,
+    connect: str | None = None,
 ) -> bytes:
-    """Encode a transfer request as the route's `TransferBody` reads it.
+    """Encode a transfer request as the route's `TransferBody` (`deny_unknown_fields`) reads it.
 
     One of destination and number, the mode, and the summary cut where the PBX would cut it.
+    `connect` only when given: a PBX before 1.0.10 refuses the field, so a bot that names no
+    instance still works against it.
 
     Args:
         destination: Destination name listed in the brief, or None when naming a number.
         number: Number to transfer to, only when the brief allows it; otherwise None.
         mode: Transfer mode to request.
         summary: Summary of the call for the transfer destination.
+        connect: The `ws://` or `wss://` address of the instance holding the caller, if any.
 
     Returns:
         The transfer request encoded as UTF-8 JSON bytes.
@@ -431,6 +450,8 @@ def encode_transfer(
     )
     document["mode"] = mode
     document["summary"] = summary[:MAX_TRANSFER_SUMMARY]
+    if connect is not None:
+        document["connect"] = connect
     return json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
 
 
@@ -1145,6 +1166,7 @@ class VoiceSessionClient:
         number: str | None = None,
         mode: TransferMode,
         summary: str = "",
+        connect: str | None = None,
     ) -> TransferResult:
         """Ask the PBX to transfer the caller, and wait for the verdict. Never raises.
 
@@ -1152,12 +1174,21 @@ class VoiceSessionClient:
         says any number may be named). Every way this can go wrong reads as a `failed` result,
         so the bot always has something to tell the caller, who is still with it.
 
+        `connect`, on a `warm` transfer only, names the instance of this bot that holds the
+        caller (siphon-pbx 1.0.10). The PBX places the consult there, and gives the caller back to
+        it after a decline or no answer, so a bot behind a load balancer keeps the whole call in
+        one process. Left out, the consult goes to the instance a Prepare bot's ready named, or
+        else the bot's configured address. Given with another mode, or not a `ws://` or `wss://`
+        address with a host, it is refused here as `connect_refused` and nothing is sent; an
+        address the PBX will not take is a `connect_refused` with the PBX's reason.
+
         Args:
             token: Session token supplied by the dial-in.
             destination: Destination name listed in the brief, or None when naming a number.
             number: Number to transfer to, only when the brief allows it; otherwise None.
             mode: Transfer mode to request.
             summary: Summary of the call for the transfer destination.
+            connect: The `ws://` or `wss://` address of the instance holding the caller, if any.
 
         Returns:
             The transfer verdict, including a failed result when the request cannot succeed.
@@ -1166,7 +1197,18 @@ class VoiceSessionClient:
         if (destination is None) == (number is None):
             logger.error("a transfer names exactly one of a destination and a number")
             return _transfer_failed("the request named neither or both of destination and number")
-        body = encode_transfer(destination=destination, number=number, mode=mode, summary=summary)
+        if connect is not None:
+            problem = (
+                "connect is only for a warm transfer"
+                if mode != "warm"
+                else _connect_problem(connect)
+            )
+            if problem is not None:
+                logger.error(f"not asking for the {mode} transfer: {problem}")
+                return TransferResult(outcome="connect_refused", reason=problem)
+        body = encode_transfer(
+            destination=destination, number=number, mode=mode, summary=summary, connect=connect
+        )
         target = f"destination {destination!r}" if destination is not None else "a number"
         try:
             async with (
@@ -1442,6 +1484,7 @@ class VoiceSession:
         number: str | None = None,
         mode: TransferMode,
         summary: str = "",
+        connect: str | None = None,
     ) -> TransferResult:
         """Ask for the caller to be transferred, unless the session has already ended.
 
@@ -1454,6 +1497,8 @@ class VoiceSession:
             number: Number to transfer to, only when the brief allows it; otherwise None.
             mode: Transfer mode to request.
             summary: Summary of the call for the transfer destination.
+            connect: On a `warm` transfer, the address of the instance holding the caller; see
+                `VoiceSessionClient.transfer`.
 
         Returns:
             The transfer verdict, including a failed result when the request cannot succeed.
@@ -1467,7 +1512,12 @@ class VoiceSession:
                 logger.info("this call's session has already ended; not asking for a transfer")
                 return _transfer_failed("this call has already been passed on")
             result = await self._client.transfer(
-                self._token, destination=destination, number=number, mode=mode, summary=summary
+                self._token,
+                destination=destination,
+                number=number,
+                mode=mode,
+                summary=summary,
+                connect=connect,
             )
             if result.completed:
                 self._transferred = True

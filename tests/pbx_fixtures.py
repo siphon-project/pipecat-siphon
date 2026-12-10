@@ -146,6 +146,27 @@ READY_REFUSED_OUTSIDE_DOMAIN = b'{"reason":"connect is not under this bot\'s ins
 READY_REFUSED_NO_DOMAIN = (
     b'{"reason":"this bot has no instance domain, so it may not name an instance"}'
 )
+# A warm transfer naming the instance that holds the caller's session, siphon-pbx 1.0.10 (#523):
+# the same `TransferBody` with its new optional `connect`, and the one refusal the transfer route
+# adds of its own; an address outside the instance domain is refused with the ready's reasons.
+TRANSFER_WARM_CONNECT = (
+    b'{"destination":"support","mode":"warm","summary":"an order",'
+    b'"connect":"wss://bot-1.bots.example.com/stream"}'
+)
+TRANSFER_REFUSED_CONNECT_NOT_WARM = b'{"reason":"connect is only for a warm transfer"}'
+# siphon-pbx 1.0.10 also lets a bot name an instance by IP inside its `instance_network`, and
+# words the connect refusals for both ready and transfer (one function) as follows.
+CONNECT_REFUSED_NO_DOMAIN_OR_NETWORK = (
+    b'{"reason":"this bot has no instance domain or instance network, '
+    b'so it may not name an instance"}'
+)
+CONNECT_REFUSED_IP_WITHOUT_NETWORK = (
+    b'{"reason":"connect is an IP address, and this bot has no instance network"}'
+)
+CONNECT_REFUSED_OUTSIDE_NETWORK = b'{"reason":"connect is not inside this bot\'s instance network"}'
+CONNECT_REFUSED_NAME_WITHOUT_DOMAIN = (
+    b'{"reason":"connect is a name, and this bot has no instance domain"}'
+)
 RECORDING_STOPPED = b'{"stopped":true}'
 RECORDING_ALREADY_STOPPED = b'{"reason":"already_stopped","stopped":false}'
 RECORDING_NONE = b'{"reason":"no_recording","stopped":false}'

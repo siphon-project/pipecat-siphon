@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A warm transfer can name the instance that holds the caller.** `transfer(..., connect=...)` on
+  `VoiceSession` and `VoiceSessionClient` in `pipecat_siphon.pbx` sends siphon-pbx 1.0.10's
+  `connect`: the consult is placed on that instance and the caller comes back to it after a decline
+  or no answer, so a bot behind a load balancer keeps the whole call in one process. `warm` only;
+  with another mode, or an address that is not `ws://` or `wss://` with a host, nothing is sent and
+  the result is the new `TransferOutcome` `connect_refused`, as is the PBX's `422` with its reason.
+  Sent only when given, since a PBX before 1.0.10 refuses the field.
+
 ## [0.7.5] - 2026-12-08
 
 ### Added
