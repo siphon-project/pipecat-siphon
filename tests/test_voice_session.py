@@ -25,6 +25,7 @@ from pbx_fixtures import (
     BRIEF_ESCAPED,
     BRIEF_MENU,
     BRIEF_OPEN,
+    BRIEF_PLACED_CALL,
     CONNECT_REFUSED_IP_WITHOUT_NETWORK,
     CONNECT_REFUSED_NAME_WITHOUT_DOMAIN,
     CONNECT_REFUSED_NO_DOMAIN_OR_NETWORK,
@@ -93,6 +94,7 @@ from pipecat_siphon.pbx import (
 )
 from pipecat_siphon.pbx.voice_session import (
     MAX_BRIEF_BYTES,
+    MAX_EXTERNAL_REF,
     MAX_ORIGINATE_INSTRUCTIONS,
     MAX_REPORTED_OPTION,
     MAX_REPORTED_REASON,
@@ -932,6 +934,61 @@ def _parsed(raw: bytes) -> SessionBrief:
     brief = parse_brief(raw)
     assert brief is not None
     return brief
+
+
+class TestPlacedCall:
+    """A call placed through the API carries its caller's own label (siphon-pbx 1.0.10, #526)."""
+
+    def test_a_placed_call_names_its_label(self) -> None:
+        brief = parse_brief(BRIEF_PLACED_CALL)
+        assert brief is not None
+        assert brief.external_ref == "order-1234"
+        assert brief.kind == "call"
+        assert brief.context is not None
+        assert brief.context.direction == "outbound"
+        # The organisation's own reference is a different value, and this one has none.
+        assert brief.context.organisation.external_ref is None
+
+    def test_a_call_without_a_label_has_none(self) -> None:
+        document = json.loads(BRIEF_PLACED_CALL)
+        del document["external_ref"]
+        brief = parse_brief(json.dumps(document).encode())
+        assert brief is not None
+        assert brief.external_ref is None
+        brief = parse_brief(BRIEF_MENU)
+        assert brief is not None
+        assert brief.external_ref is None
+
+    @pytest.mark.parametrize("label", ["a", "CRM 7 / lead:9f3c_2.1#x", "x" * MAX_EXTERNAL_REF])
+    def test_every_label_the_pbx_accepts_is_read(self, label: str) -> None:
+        document = json.loads(BRIEF_PLACED_CALL)
+        document["external_ref"] = label
+        brief = parse_brief(json.dumps(document).encode())
+        assert brief is not None
+        assert brief.external_ref == label
+
+    @pytest.mark.parametrize(
+        "label",
+        [
+            "",
+            "x" * (MAX_EXTERNAL_REF + 1),
+            " order-1234",
+            "order-1234 ",
+            "order\t1234",
+            "bestelling-\u00e9",
+            7,
+            None,
+            ["order-1234"],
+        ],
+    )
+    def test_a_label_the_pbx_would_refuse_reads_as_none(self, label: Any) -> None:
+        """A bad label loses the label, not the bot: without the brief the call would have none."""
+        document = json.loads(BRIEF_PLACED_CALL)
+        document["external_ref"] = label
+        brief = parse_brief(json.dumps(document).encode())
+        assert brief is not None
+        assert brief.external_ref is None
+        assert brief.instructions == "Confirm the delivery window."
 
 
 class TestConsult:

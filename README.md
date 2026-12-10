@@ -587,6 +587,10 @@ same session, and the bot carries on the same conversation and tells them why. T
 gives the model a `call_someone` tool, which has siphon-pbx place a new call (to a destination
 reachable `cold`, or a number when any is allowed) with instructions the bot on it will be briefed
 with; this call carries on, and the model tells the caller the call is being made, not answered.
+A call your own system places through siphon-pbx's call API (from 1.0.10) can carry your
+label for it, `destination.external_ref`; the brief gives it as `SessionBrief.external_ref`, so the
+bot finds what you set up for the call before placing it. It is not the organisation's
+`external_ref` in `context`.
 
 **Your own session service** is the other. Anything that sits beside the SIPhon SIP engine
 (siphon-sip) and knows something about the caller (a CRM, a ticket system, an account lookup) can
@@ -661,7 +665,7 @@ await session.report(Finished())  # once; any later report is dropped
 
 | call | route | what it does |
 |---|---|---|
-| `client.fetch_brief(token)` | `GET /voice/sessions/{token}` | the instructions, options, deadline and context; `None` on any failure |
+| `client.fetch_brief(token)` | `GET /voice/sessions/{token}` | the instructions, options, deadline, context and a placed call's `external_ref`; `None` on any failure |
 | `session.report(...)` | `POST .../report` | `Chose`, `Finished`, `Failed`, and on a consult `Accept` or `Decline`; sent once |
 | `session.transfer(..., connect=None)` | `POST .../transfer` | a `cold`, `warm` or `refer` transfer to a destination the brief lists, held until the verdict |
 | `session.originate(...)` | `POST .../originate` | a new call to a destination the brief lists (as a `cold` transfer would reach it) or a number, which this bot then serves on a session of its own; answered once it is handed over, before it rings |

@@ -16,6 +16,12 @@ All notable changes to this project are documented here. The format follows
   the result is the new `TransferOutcome` `connect_refused`, as is the PBX's `422` with its reason.
   Sent only when given, since a PBX before 1.0.10 refuses the field.
 
+- **A placed call's label in the brief.** `SessionBrief.external_ref` reads the top-level
+  `external_ref` siphon-pbx 1.0.10 puts in the brief of a call placed through its call API
+  (`destination.external_ref`), so the bot finds what was set up for the call before it was placed.
+  None for every other call. A label siphon-pbx would have refused (not 1 to 128 printable ASCII
+  characters, or a space at either end) reads as None with a warning, and the brief is still served.
+
 ## [0.7.5] - 2026-12-08
 
 ### Added
