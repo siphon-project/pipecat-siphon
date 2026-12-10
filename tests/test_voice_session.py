@@ -25,6 +25,10 @@ from pbx_fixtures import (
     BRIEF_ESCAPED,
     BRIEF_MENU,
     BRIEF_OPEN,
+    CONNECT_REFUSED_IP_WITHOUT_NETWORK,
+    CONNECT_REFUSED_NAME_WITHOUT_DOMAIN,
+    CONNECT_REFUSED_NO_DOMAIN_OR_NETWORK,
+    CONNECT_REFUSED_OUTSIDE_NETWORK,
     ORIGINATE_CALL_MOVED_ON,
     ORIGINATE_INVALID,
     ORIGINATE_NOT_ON_A_CONSULT,
@@ -801,6 +805,13 @@ class TestTransferConnect:
             encode_transfer(destination="support", number=None, mode="warm", summary="an order")
         )
 
+    async def test_an_instance_named_by_its_private_address_is_sent(self, pbx: FakePbx) -> None:
+        """1.0.10's `instance_network`: plain `ws://` to an IP inside it, no name or certificate."""
+        await VoiceSessionClient(pbx.url, SECRET).transfer(
+            TOKEN, destination="support", mode="warm", connect="ws://10.0.0.7:9001/voice"
+        )
+        assert json.loads(pbx.requests[0]["body"])["connect"] == "ws://10.0.0.7:9001/voice"
+
     async def test_a_warm_transfer_sends_the_instance(self, pbx: FakePbx) -> None:
         result = await VoiceSessionClient(pbx.url, SECRET).transfer(
             TOKEN, destination="support", mode="warm", summary="an order", connect=INSTANCE
@@ -816,7 +827,10 @@ class TestTransferConnect:
             READY_REFUSED_NOT_WEBSOCKET,
             READY_REFUSED_TRANSPORT,
             READY_REFUSED_OUTSIDE_DOMAIN,
-            READY_REFUSED_NO_DOMAIN,
+            CONNECT_REFUSED_NO_DOMAIN_OR_NETWORK,
+            CONNECT_REFUSED_IP_WITHOUT_NETWORK,
+            CONNECT_REFUSED_OUTSIDE_NETWORK,
+            CONNECT_REFUSED_NAME_WITHOUT_DOMAIN,
         ],
     )
     async def test_a_refused_connect_says_why(self, pbx: FakePbx, body: bytes) -> None:
@@ -1027,6 +1041,10 @@ class TestReady:
             READY_REFUSED_TRANSPORT,
             READY_REFUSED_OUTSIDE_DOMAIN,
             READY_REFUSED_NO_DOMAIN,
+            CONNECT_REFUSED_NO_DOMAIN_OR_NETWORK,
+            CONNECT_REFUSED_IP_WITHOUT_NETWORK,
+            CONNECT_REFUSED_OUTSIDE_NETWORK,
+            CONNECT_REFUSED_NAME_WITHOUT_DOMAIN,
         ],
     )
     async def test_a_refused_connect_says_why(self, pbx: FakePbx, body: bytes) -> None:

@@ -680,7 +680,9 @@ recorded; otherwise, and with `record` left out, it leaves by `ready`.
 several behind a load balancer and wants each call's conversation in the process that prepared it.
 siphon-pbx dials that address for the call, and dials it again when a warm transfer is not accepted
 and the caller comes back. It takes only a `ws://` or `wss://` address under the bot's
-`instance_domain`; anything else is a `ReadyResult` of `connect_refused` with the PBX's reason, and
+`instance_domain`, or from siphon-pbx 1.0.10 an IP inside its `instance_network` (CIDRs within the
+deployment's private networks, so plain `ws://` to an instance's private address needs no name or
+certificate); anything else is a `ReadyResult` of `connect_refused` with the PBX's reason, and
 the bot may say ready again within the wait. On Kubernetes, a StatefulSet behind a headless Service
 gives each pod a stable DNS name under one domain (`bot-0.bots.example.svc.cluster.local`, ...),
 and that domain is the bot's `instance_domain`; each pod passes its own address. Only calls that go
