@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.6] - 2026-12-10
+
 ### Added
 
 - **A warm transfer can name the instance that holds the caller.** `transfer(..., connect=...)` on
