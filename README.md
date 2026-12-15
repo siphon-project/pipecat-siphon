@@ -591,6 +591,12 @@ A call your own system places through siphon-pbx's call API (from 1.0.10) can ca
 label for it, `destination.external_ref`; the brief gives it as `SessionBrief.external_ref`, so the
 bot finds what you set up for the call before placing it. It is not the organisation's
 `external_ref` in `context`.
+On a registering trunk whose carrier puts the registration's username in the Request-URI,
+`context.called.number` is that username; `context.called.routed` (siphon-pbx #576, after 1.0.15) is the
+organisation's number the PBX routed the call by, in E.164, so a bot serving several numbers can
+tell which one was called. Before a transfer, `session.destinations()` (siphon-pbx 1.0.14) reads
+whether each destination can take the caller now (an extension busy, how many in a ring group are
+free, a queue's callers waiting), so the bot can offer a message instead of trying.
 
 **Your own session service** is the other. Anything that sits beside the SIPhon SIP engine
 (siphon-sip) and knows something about the caller (a CRM, a ticket system, an account lookup) can
@@ -669,6 +675,7 @@ await session.report(Finished())  # once; any later report is dropped
 | `session.report(...)` | `POST .../report` | `Chose`, `Finished`, `Failed`, and on a consult `Accept` or `Decline`; sent once |
 | `session.transfer(..., connect=None)` | `POST .../transfer` | a `cold`, `warm` or `refer` transfer to a destination the brief lists, held until the verdict |
 | `session.originate(...)` | `POST .../originate` | a new call to a destination the brief lists (as a `cold` transfer would reach it) or a number, which this bot then serves on a session of its own; answered once it is handed over, before it rings |
+| `session.destinations()` | `GET .../destinations` | what each destination the bot may transfer to is doing now: an extension's state, a ring group's members free, a queue's callers waiting; `partial` when a cluster node did not answer; never on a consult |
 | `session.stop_recording()` | `POST .../recording/stop` | stops the call's recording, also after a completed transfer, until hangup |
 | `client.ready(token, record=False, connect=None)` | `POST .../ready` | for a bot a Prepare bot block told about the call before it was answered |
 

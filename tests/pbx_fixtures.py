@@ -249,3 +249,35 @@ BRIEF_PLACED_CALL = (
     b'"locale":null},"direction":"outbound","destinations":[],"any_number":false},"kind":"call'
     b'","external_ref":"order-1234"}'
 )
+
+# A call on a registering trunk whose carrier put the registration's username in the Request-URI, so
+# `called.number` is that username as delivered and `called.routed` the number the inbound lookup
+# matched (siphon-pbx #576; field order from `CalledContext`: number, national, uri, routed).
+BRIEF_CONTEXT_ROUTED = (
+    b'{"call_id":"b2b-00000000000000a2@example.invalid",'
+    b'"instructions":"Ask what the caller wants.","options":[],"deadline_secs":30,'
+    b'"context":{"version":1,"organisation":{"id":"00000000-0000-4000-8000-00000000000a",'
+    b'"external_ref":"CUST-0042","name":"Example Office","time_zone":"Europe/Amsterdam",'
+    b'"locale":"nl"},"called":{"number":"trunk-user",'
+    b'"uri":"sip:trunk-user@pbx.example.invalid","routed":"+15550100"},'
+    b'"caller":{"number":"+15550142","display_name":"Test Caller","privacy":"none"},'
+    b'"direction":"inbound","trunk":{"id":"22222222-2222-4222-8222-222222222222",'
+    b'"name":"Carrier"}}}'
+)
+
+# `GET /voice/sessions/{token}/destinations` (siphon-pbx 1.0.14): `DestinationsBody` with one
+# destination of each kind, each a `DestinationReading` (name, then the flattened `Reading`'s tag).
+DESTINATIONS_EACH_KIND = (
+    b'{"destinations":[{"name":"support","kind":"extension","state":"busy"},'
+    b'{"name":"desks","kind":"ring_group","available":2,"size":3},'
+    b'{"name":"mobile","kind":"number","state":"unknown"},'
+    b'{"name":"sales","kind":"queue","waiting":3,"agents_available":1,"longest_wait_secs":42,'
+    b'"expected_wait_secs":null}],"partial":false}'
+)
+DESTINATIONS_PARTIAL = (
+    b'{"destinations":[{"name":"support","kind":"extension","state":"available"}],"partial":true}'
+)
+DESTINATIONS_NOT_AVAILABLE = (
+    b'{"reason":"not_available",'
+    b'"message":"the state of the destinations could not be read just now"}'
+)

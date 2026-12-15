@@ -11,8 +11,10 @@ More routes take the same token. A bot a Prepare bot block told about a call bef
 answered says it is ready, `POST {pbx}/voice/sessions/{token}/ready`, and may ask for the call to
 be recorded. A bot on the call may stop its recording,
 `POST {pbx}/voice/sessions/{token}/recording/stop`, which is also the one route a token still
-takes after its transfer went through. And it may have a new call placed,
-`POST {pbx}/voice/sessions/{token}/originate`, which it then serves on a session of its own.
+takes after its transfer went through. It may have a new call placed,
+`POST {pbx}/voice/sessions/{token}/originate`, which it then serves on a session of its own. And
+it may read what its destinations are doing, `GET {pbx}/voice/sessions/{token}/destinations`,
+before it offers a transfer.
 
 Every route takes the bot's secret as a bearer, refuses anything carrying an `Origin` header (that
 is a browser), and answers a token it does not know with the same bare 404. The shapes here are
@@ -65,6 +67,11 @@ ORIGINATE_TIMEOUT_SECONDS = 20.0
 """How long a request to place a call may take. siphon-pbx answers once the call is handed to its
 originator, before anything rings, and holds the request for at most `ORIGINATE_ANSWER_DEADLINE`,
 15 s, plus 5. A client that gave up first would tell the bot no call was placed when one was."""
+
+DESTINATIONS_TIMEOUT_SECONDS = 5.0
+"""How long a request to read the destinations may take. siphon-pbx asks the other nodes of its
+cluster before it answers, waiting up to 3 s for one that does not answer, so the default request
+timeout would give up on a cluster with a slow node."""
 
 MAX_ORIGINATE_INSTRUCTIONS = 4_000
 """The longest instructions a placed call may carry: siphon-pbx's `MAX_VOICE_INSTRUCTIONS`, the most
@@ -133,16 +140,23 @@ class ContextCalled:
     `national` is that number as it is dialled in the organisation's own country (trunk prefix and
     national number), sent only when it is in that country. Absent from a PBX that predates it.
 
+    `routed` is the organisation's number the PBX routed the call by, in E.164 (siphon-pbx #576). It
+    differs from `number` when a carrier puts something else in the request URI, such as a
+    registering trunk's username. Absent when the lookup matched no number (a call that reached
+    the catch-all by its trunk alone, a call this PBX placed), and from a PBX that predates it.
+
     Parameters:
         uri: Request URI as received.
         number: Dialled number in E.164 format, where the PBX could make it.
         national: Number in national format in the organisation's own country, if supplied.
+        routed: Number the PBX routed the call by, in E.164, if it matched one.
 
     """
 
     uri: str
     number: str | None = None
     national: str | None = None
+    routed: str | None = None
 
 
 @dataclass(frozen=True)
@@ -625,6 +639,159 @@ def _recording_stop_result_from(status: int, body: bytes) -> RecordingStopResult
     )
 
 
+DestinationsOutcome = Literal["read", "not_found", "not_available", "not_on_a_consult", "failed"]
+"""How a request to read the destinations ended. `read` carries them. `not_found` is the PBX's bare
+`404`: a session that has no destinations to read (a consult, one still being prepared, one narrowed
+to stopping its recording, one whose transfer went through), an unknown token, or a PBX before
+1.0.14. `not_available` is the PBX's `503`: it could not read a state just now, and `message` says
+which. `not_on_a_consult` is refused here, without asking. `failed` is every other way it went
+wrong."""
+
+ExtensionState = Literal["available", "busy", "unavailable", "unknown"]
+"""An extension's state: siphon-pbx's three, and `unknown` for a word a newer PBX may send."""
+
+_EXTENSION_STATES: tuple[ExtensionState, ...] = ("available", "busy", "unavailable")
+
+
+@dataclass(frozen=True)
+class DestinationState:
+    """What one destination the bot may transfer to is doing right now.
+
+    Only the fields of its `kind` are set. An `extension` has `state`. A `ring_group` has how many
+    members are `available` of its `size`. A `number` has `state` `unknown`, as the PBX cannot know
+    whether someone outside can take a call. A `queue` has `waiting`, `agents_available`,
+    `longest_wait_secs` and `expected_wait_secs`, which siphon-pbx sends as null until its queue can
+    estimate a wait. A kind this does not know is kept with its name and kind only, so a newer PBX
+    does not take the others away.
+
+    Parameters:
+        name: Destination name, as the brief lists it.
+        kind: `extension`, `ring_group`, `number`, `queue`, or a kind this does not know.
+        state: An extension's or a number's state.
+        available: A ring group's members available now.
+        size: A ring group's members.
+        waiting: A queue's callers in line.
+        agents_available: A queue's members free to take a call now.
+        longest_wait_secs: How long a queue's longest-waiting caller has waited, in seconds.
+        expected_wait_secs: How long a caller joining the queue now would wait, if estimated.
+
+    """
+
+    name: str
+    kind: str
+    state: ExtensionState | None = None
+    available: int | None = None
+    size: int | None = None
+    waiting: int | None = None
+    agents_available: int | None = None
+    longest_wait_secs: int | None = None
+    expected_wait_secs: int | None = None
+
+
+@dataclass(frozen=True)
+class DestinationsResult:
+    """What came of a request to read the destinations' states.
+
+    `partial` is true when a node of the PBX's cluster did not answer, so a call it carries or a
+    caller waiting on it is not counted: the states are what is known, and a count may be short.
+
+    Parameters:
+        outcome: Outcome of the request.
+        destinations: The destinations the bot's block allows, in the organisation's order.
+        partial: Whether a node of the cluster could not be asked.
+        message: The PBX's message, where it sent one, or what went wrong on a `failed` outcome.
+
+    """
+
+    outcome: DestinationsOutcome
+    destinations: tuple[DestinationState, ...] = ()
+    partial: bool = False
+    message: str | None = None
+
+    @property
+    def read(self) -> bool:
+        """Whether the states were read.
+
+        Returns:
+            Whether the states were read.
+
+        """
+        return self.outcome == "read"
+
+
+def _count(value: Any) -> int | None:
+    """A whole number of zero or more, else None."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _destination_state_from(value: Any) -> DestinationState | None:
+    """One entry of the answer, or None when it has no name or kind to keep it by."""
+    if not isinstance(value, Mapping):
+        return None
+    name = value.get("name")
+    kind = value.get("kind")
+    if not isinstance(name, str) or not isinstance(kind, str):
+        return None
+    if kind == "extension":
+        state = value.get("state")
+        return DestinationState(
+            name=name, kind=kind, state=state if state in _EXTENSION_STATES else "unknown"
+        )
+    if kind == "number":
+        return DestinationState(name=name, kind=kind, state="unknown")
+    if kind == "ring_group":
+        return DestinationState(
+            name=name,
+            kind=kind,
+            available=_count(value.get("available")),
+            size=_count(value.get("size")),
+        )
+    if kind == "queue":
+        return DestinationState(
+            name=name,
+            kind=kind,
+            waiting=_count(value.get("waiting")),
+            agents_available=_count(value.get("agents_available")),
+            longest_wait_secs=_count(value.get("longest_wait_secs")),
+            expected_wait_secs=_count(value.get("expected_wait_secs")),
+        )
+    return DestinationState(name=name, kind=kind)
+
+
+def _destinations_result_from(status: int, body: bytes) -> DestinationsResult:
+    """Read the destinations route's answer, or else a failed request."""
+    if status == 404:
+        return DestinationsResult(outcome="not_found")
+    try:
+        document = json.loads(body) if body else None
+    except (ValueError, UnicodeDecodeError):
+        document = None
+    if not isinstance(document, dict):
+        return DestinationsResult(outcome="failed", message=f"the PBX answered HTTP {status}")
+    if status == 503 and document.get("reason") == "not_available":
+        message = document.get("message")
+        return DestinationsResult(
+            outcome="not_available", message=message if isinstance(message, str) else None
+        )
+    entries = document.get("destinations")
+    if status != 200 or not isinstance(entries, list):
+        return DestinationsResult(
+            outcome="failed", message=f"the PBX answered HTTP {status} with no destinations"
+        )
+    destinations = tuple(
+        state for state in map(_destination_state_from, entries) if state is not None
+    )
+    if len(destinations) < len(entries):
+        logger.warning(
+            f"{len(entries) - len(destinations)} of the destinations had no name or kind; left out"
+        )
+    # Anything but an explicit false says less is known, which is the safe way to read it.
+    partial = document.get("partial") is not False
+    return DestinationsResult(outcome="read", destinations=destinations, partial=partial)
+
+
 @dataclass(frozen=True)
 class CallContext:
     """Whose call it is, as much as the bot's `context` setting in siphon-pbx lets it be told.
@@ -890,6 +1057,7 @@ def parse_context(value: Any) -> CallContext | None:
                     uri=_text(called, "uri"),
                     number=_optional_text(called, "number"),
                     national=_optional_text(called, "national"),
+                    routed=_optional_text(called, "routed"),
                 )
                 if called is not None
                 else None
@@ -1071,13 +1239,15 @@ class VoiceSessionClient:
         transfer_timeout_seconds: float = TRANSFER_TIMEOUT_SECONDS,
         recording_stop_timeout_seconds: float = RECORDING_STOP_TIMEOUT_SECONDS,
         originate_timeout_seconds: float = ORIGINATE_TIMEOUT_SECONDS,
+        destinations_timeout_seconds: float = DESTINATIONS_TIMEOUT_SECONDS,
     ) -> None:
         """Talk to the PBX at `base_url` (scheme and host, and a path prefix if it has one).
 
         `timeout_seconds` bounds a brief, a report and a ready; a transfer, which the PBX holds
         until its verdict, has `transfer_timeout_seconds`, and a recording stop, which it holds
         until the call answers, `recording_stop_timeout_seconds`; a request to place a call,
-        `originate_timeout_seconds`.
+        `originate_timeout_seconds`; a read of the destinations, which waits on the cluster,
+        `destinations_timeout_seconds`.
 
         Args:
             base_url: PBX URL: scheme and host, and a path prefix if it has one.
@@ -1086,6 +1256,7 @@ class VoiceSessionClient:
             transfer_timeout_seconds: Timeout for waiting for a transfer verdict, in seconds.
             recording_stop_timeout_seconds: Timeout for a request to stop the recording, in seconds.
             originate_timeout_seconds: Timeout for a request to place a call, in seconds.
+            destinations_timeout_seconds: Timeout for a read of the destinations, in seconds.
 
         Raises:
             ValueError: If `base_url` is not http(s) with a host, or `secret` is empty.
@@ -1107,6 +1278,9 @@ class VoiceSessionClient:
         )
         self._originate_timeout = aiohttp.ClientTimeout(
             total=originate_timeout_seconds, connect=timeout_seconds
+        )
+        self._destinations_timeout = aiohttp.ClientTimeout(
+            total=destinations_timeout_seconds, connect=timeout_seconds
         )
 
     def _session_url(self, token: str) -> str:
@@ -1368,6 +1542,49 @@ class VoiceSessionClient:
         )
         return result
 
+    async def destinations(self, token: str) -> DestinationsResult:
+        """Read what each destination the bot may transfer to is doing right now. Never raises.
+
+        siphon-pbx 1.0.14's `GET /voice/sessions/{token}/destinations`: the destinations the bot's
+        block allows, in the organisation's order, with no phone, address or caller in them. Asking
+        moves the call nowhere. Every way this can go wrong reads as a result, not an exception, so
+        a bot that cannot read them can still transfer without.
+
+        Args:
+            token: Session token supplied by the dial-in.
+
+        Returns:
+            What came of the request.
+
+        """
+        try:
+            async with (
+                aiohttp.ClientSession(timeout=self._destinations_timeout) as session,
+                session.get(
+                    f"{self._session_url(token)}/destinations",
+                    headers=self._headers,
+                    allow_redirects=False,
+                ) as reply,
+            ):
+                status = reply.status
+                answer = await _read_at_most(reply, MAX_BRIEF_BYTES)
+        except TimeoutError:
+            logger.warning("the PBX did not answer for the destinations in time")
+            return DestinationsResult(outcome="failed", message="no answer came back in time")
+        except aiohttp.ClientError as error:
+            logger.warning(
+                f"the PBX could not be reached for the destinations: {type(error).__name__}"
+            )
+            return DestinationsResult(outcome="failed", message="the PBX could not be reached")
+        result = _destinations_result_from(status, answer)
+        logger.info(
+            f"destinations: {result.outcome}"
+            + (f", {len(result.destinations)} read" if result.read else "")
+            + (" (partial)" if result.partial else "")
+            + (f" ({result.message})" if result.message else "")
+        )
+        return result
+
     async def originate(
         self,
         token: str,
@@ -1581,6 +1798,24 @@ class VoiceSession:
         return await self._client.originate(
             self._token, destination=destination, number=number, instructions=instructions
         )
+
+    async def destinations(self) -> DestinationsResult:
+        """Read what each destination the bot may transfer to is doing right now.
+
+        Not on a consult, which has no destinations. Not held under the report lock: it moves no
+        call on. After a transfer went through the PBX no longer takes the token for it, which
+        reads as `not_found`.
+
+        Returns:
+            What came of the request.
+
+        """
+        if self.brief.kind != "call":
+            logger.error("a consult session has no destinations to read; not asking")
+            return DestinationsResult(
+                outcome="not_on_a_consult", message="a consult has no destinations"
+            )
+        return await self._client.destinations(self._token)
 
     async def stop_recording(self) -> RecordingStopResult:
         """Ask for the call's recording to be stopped, also after the caller was transferred.

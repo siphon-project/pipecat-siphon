@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **The number a call was routed by.** `ContextCalled.routed` reads `context.called.routed`, the
+  organisation's number siphon-pbx's inbound lookup matched, in E.164 (siphon-pbx #576). It differs
+  from `number` when a carrier puts something else in the Request-URI, such as a registering
+  trunk's username. None when the lookup matched no number, and from a PBX before it. Like
+  `number` and `national`, a value that is not text drops the context.
+- **A bot can read what its destinations are doing.** `VoiceSession.destinations` and
+  `VoiceSessionClient.destinations` in `pipecat_siphon.pbx` read siphon-pbx 1.0.14's
+  `GET /voice/sessions/{token}/destinations`: per destination the bot's block allows, an
+  extension's `state`, a ring group's `available` of `size`, a number's `unknown`, a queue's
+  `waiting`, `agents_available`, `longest_wait_secs` and `expected_wait_secs`, with `partial` when
+  a node of the cluster did not answer. They never raise: a `DestinationsResult` is `read`,
+  `not_found` (the PBX's bare `404`, also from a PBX before 1.0.14), `not_available` (its `503`),
+  `not_on_a_consult` (not asked) or `failed`. A state or kind this does not know is kept as
+  `unknown` or with its name and kind only, and an entry with neither name nor kind is left out
+  with a warning. The client waits `destinations_timeout_seconds`, 5 s by default, longer than the
+  3 s siphon-pbx waits for a node of its cluster.
+
 ## [0.7.6] - 2026-12-10
 
 ### Added
