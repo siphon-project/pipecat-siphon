@@ -592,7 +592,7 @@ label for it, `destination.external_ref`; the brief gives it as `SessionBrief.ex
 bot finds what you set up for the call before placing it. It is not the organisation's
 `external_ref` in `context`.
 On a registering trunk whose carrier puts the registration's username in the Request-URI,
-`context.called.number` is that username; `context.called.routed` (siphon-pbx #576, after 1.0.15) is the
+`context.called.number` is that username; `context.called.routed` (siphon-pbx 1.0.16) is the
 organisation's number the PBX routed the call by, in E.164, so a bot serving several numbers can
 tell which one was called. Before a transfer, `session.destinations()` (siphon-pbx 1.0.14) reads
 whether each destination can take the caller now (an extension busy, how many in a ring group are

@@ -51,7 +51,7 @@ from pipecat_siphon.serializer import (
     StereoInputMode,
 )
 
-__version__ = "0.7.6"
+__version__ = "0.7.7"
 
 __all__ = [
     "CallOutcome",

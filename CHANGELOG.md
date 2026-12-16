@@ -6,10 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.7] - 2026-12-16
+
 ### Added
 
 - **The number a call was routed by.** `ContextCalled.routed` reads `context.called.routed`, the
-  organisation's number siphon-pbx's inbound lookup matched, in E.164 (siphon-pbx #576). It differs
+  organisation's number siphon-pbx's inbound lookup matched, in E.164 (siphon-pbx 1.0.16). It differs
   from `number` when a carrier puts something else in the Request-URI, such as a registering
   trunk's username. None when the lookup matched no number, and from a PBX before it. Like
   `number` and `national`, a value that is not text drops the context.
