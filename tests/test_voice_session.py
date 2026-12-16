@@ -21,6 +21,7 @@ from pbx_fixtures import (
     BRIEF_CONTEXT_FULL,
     BRIEF_CONTEXT_NATIONAL,
     BRIEF_CONTEXT_ORGANISATION,
+    BRIEF_CONTEXT_ROUTED,
     BRIEF_CONTEXT_UNSET,
     BRIEF_ESCAPED,
     BRIEF_MENU,
@@ -30,6 +31,9 @@ from pbx_fixtures import (
     CONNECT_REFUSED_NAME_WITHOUT_DOMAIN,
     CONNECT_REFUSED_NO_DOMAIN_OR_NETWORK,
     CONNECT_REFUSED_OUTSIDE_NETWORK,
+    DESTINATIONS_EACH_KIND,
+    DESTINATIONS_NOT_AVAILABLE,
+    DESTINATIONS_PARTIAL,
     ORIGINATE_CALL_MOVED_ON,
     ORIGINATE_INVALID,
     ORIGINATE_NOT_ON_A_CONSULT,
@@ -74,6 +78,8 @@ from pipecat_siphon.pbx import (
     ContextOrganisation,
     ContextTrunk,
     Decline,
+    DestinationsResult,
+    DestinationState,
     Failed,
     Finished,
     OriginateResult,
@@ -93,6 +99,7 @@ from pipecat_siphon.pbx import (
     session_token_from,
 )
 from pipecat_siphon.pbx.voice_session import (
+    DESTINATIONS_TIMEOUT_SECONDS,
     MAX_BRIEF_BYTES,
     MAX_EXTERNAL_REF,
     MAX_ORIGINATE_INSTRUCTIONS,
@@ -290,6 +297,29 @@ class TestCallContext:
     def test_a_national_form_that_is_not_text_drops_the_context(self, part: str) -> None:
         document = json.loads(BRIEF_CONTEXT_NATIONAL)
         document["context"][part]["national"] = 5550142
+        brief = parse_brief(json.dumps(document).encode())
+        assert brief is not None
+        assert brief.context is None
+
+    def test_the_routed_number_beside_a_request_uri_user_that_is_a_trunk_username(self) -> None:
+        brief = parse_brief(BRIEF_CONTEXT_ROUTED)
+        assert brief is not None
+        assert brief.context is not None
+        assert brief.context.called == ContextCalled(
+            uri="sip:trunk-user@pbx.example.invalid", number="trunk-user", routed="+15550100"
+        )
+
+    def test_a_pbx_from_before_the_routed_number_reads_as_none(self) -> None:
+        brief = parse_brief(BRIEF_CONTEXT_FULL)
+        assert brief is not None
+        assert brief.context is not None
+        assert brief.context.called is not None
+        assert brief.context.called.routed is None
+
+    def test_a_routed_number_that_is_not_text_drops_the_context(self) -> None:
+        """As `number` and `national`: a known field of the wrong shape is not half-read."""
+        document = json.loads(BRIEF_CONTEXT_ROUTED)
+        document["context"]["called"]["routed"] = 15550100
         brief = parse_brief(json.dumps(document).encode())
         assert brief is not None
         assert brief.context is None
@@ -1339,6 +1369,178 @@ class TestSessionStopRecording:
         session = VoiceSession(VoiceSessionClient(pbx.url, SECRET), TOKEN, _parsed(BRIEF_CONSULT))
         result = await session.stop_recording()
         assert result.outcome == "not_on_a_consult"
+        assert pbx.requests == []
+
+
+class TestDestinations:
+    """A read of the destinations (siphon-pbx 1.0.14), and every answer read."""
+
+    async def test_the_request_and_one_destination_of_each_kind(self, pbx: FakePbx) -> None:
+        result = await VoiceSessionClient(pbx.url, SECRET).destinations(TOKEN)
+
+        assert result == DestinationsResult(
+            outcome="read",
+            destinations=(
+                DestinationState(name="support", kind="extension", state="busy"),
+                DestinationState(name="desks", kind="ring_group", available=2, size=3),
+                DestinationState(name="mobile", kind="number", state="unknown"),
+                DestinationState(
+                    name="sales",
+                    kind="queue",
+                    waiting=3,
+                    agents_available=1,
+                    longest_wait_secs=42,
+                    expected_wait_secs=None,
+                ),
+            ),
+            partial=False,
+        )
+        assert result.read
+        (request,) = pbx.requests
+        assert request["method"] == "GET"
+        assert request["path"] == f"/voice/sessions/{TOKEN}/destinations"
+        assert request["headers"]["Authorization"] == f"Bearer {SECRET}"
+        assert "Origin" not in request["headers"]
+
+    async def test_partial_when_a_node_did_not_answer(self, pbx: FakePbx) -> None:
+        pbx.destinations_body = DESTINATIONS_PARTIAL
+        result = await VoiceSessionClient(pbx.url, SECRET).destinations(TOKEN)
+        assert result.read
+        assert result.partial
+        assert result.destinations == (
+            DestinationState(name="support", kind="extension", state="available"),
+        )
+
+    async def test_an_estimated_wait_is_read_when_the_pbx_sends_one(self, pbx: FakePbx) -> None:
+        document = json.loads(DESTINATIONS_EACH_KIND)
+        document["destinations"][3]["expected_wait_secs"] = 90
+        pbx.destinations_body = json.dumps(document).encode()
+        result = await VoiceSessionClient(pbx.url, SECRET).destinations(TOKEN)
+        assert result.destinations[3].expected_wait_secs == 90
+
+    async def test_words_and_kinds_a_newer_pbx_may_send_are_kept_not_fatal(
+        self, pbx: FakePbx
+    ) -> None:
+        pbx.destinations_body = (
+            b'{"destinations":[{"name":"support","kind":"extension","state":"in_wrap_up"},'
+            b'{"name":"team","kind":"hunt_group","members":4},'
+            b'{"name":"desks","kind":"ring_group","available":-1,"size":"3"}],"partial":false}'
+        )
+        result = await VoiceSessionClient(pbx.url, SECRET).destinations(TOKEN)
+        assert result.destinations == (
+            DestinationState(name="support", kind="extension", state="unknown"),
+            DestinationState(name="team", kind="hunt_group"),
+            DestinationState(name="desks", kind="ring_group"),
+        )
+
+    async def test_an_entry_without_a_name_or_kind_is_left_out(self, pbx: FakePbx) -> None:
+        pbx.destinations_body = (
+            b'{"destinations":[{"kind":"extension","state":"busy"},{"name":"desks"},"support",'
+            b'{"name":"mobile","kind":"number","state":"unknown"}],"partial":false}'
+        )
+        result = await VoiceSessionClient(pbx.url, SECRET).destinations(TOKEN)
+        assert result.read
+        assert result.destinations == (
+            DestinationState(name="mobile", kind="number", state="unknown"),
+        )
+
+    async def test_a_partial_that_is_not_false_reads_as_partial(self, pbx: FakePbx) -> None:
+        """Less is known, not more: only an explicit false says every node answered."""
+        pbx.destinations_body = b'{"destinations":[]}'
+        result = await VoiceSessionClient(pbx.url, SECRET).destinations(TOKEN)
+        assert result == DestinationsResult(outcome="read", partial=True)
+
+    @pytest.mark.parametrize(
+        ("status", "body", "expected"),
+        [
+            (404, b"", DestinationsResult(outcome="not_found")),
+            (
+                503,
+                DESTINATIONS_NOT_AVAILABLE,
+                DestinationsResult(
+                    outcome="not_available",
+                    message="the state of the destinations could not be read just now",
+                ),
+            ),
+            (
+                200,
+                b'{"partial":false}',
+                DestinationsResult(
+                    outcome="failed", message="the PBX answered HTTP 200 with no destinations"
+                ),
+            ),
+            (
+                200,
+                b"not json",
+                DestinationsResult(outcome="failed", message="the PBX answered HTTP 200"),
+            ),
+            (
+                500,
+                b"",
+                DestinationsResult(outcome="failed", message="the PBX answered HTTP 500"),
+            ),
+        ],
+    )
+    async def test_every_other_answer(
+        self, pbx: FakePbx, status: int, body: bytes, expected: DestinationsResult
+    ) -> None:
+        pbx.destinations_status = status
+        pbx.destinations_body = body
+        result = await VoiceSessionClient(pbx.url, SECRET).destinations(TOKEN)
+        assert result == expected
+        assert not result.read
+
+    async def test_a_timeout_and_an_unreachable_pbx_fail(self, pbx: FakePbx) -> None:
+        pbx.delay = 0.5
+        client = VoiceSessionClient(pbx.url, SECRET, destinations_timeout_seconds=0.1)
+        assert (await client.destinations(TOKEN)).outcome == "failed"
+        unreachable = VoiceSessionClient("http://127.0.0.1:9", SECRET, timeout_seconds=0.5)
+        assert (await unreachable.destinations(TOKEN)).outcome == "failed"
+
+    def test_waits_longer_than_a_cluster_node_that_does_not_answer(self) -> None:
+        """siphon-pbx waits up to 3 s for a node of its cluster before it answers."""
+        assert DESTINATIONS_TIMEOUT_SECONDS > 3
+
+    async def test_never_logs_the_secret_or_the_token(
+        self, pbx: FakePbx, log_lines: list[str]
+    ) -> None:
+        await VoiceSessionClient(pbx.url, SECRET).destinations(TOKEN)
+        pbx.destinations_status = 404
+        await VoiceSessionClient(pbx.url, SECRET).destinations(TOKEN)
+        unreachable = VoiceSessionClient("http://127.0.0.1:9", SECRET, timeout_seconds=0.5)
+        await unreachable.destinations(TOKEN)
+        assert log_lines
+        assert not any(SECRET in line or TOKEN in line for line in log_lines)
+
+
+class TestSessionDestinations:
+    """A session reads its destinations on a call, never on a consult, and moves nothing on."""
+
+    async def test_reads_the_destinations_and_can_still_transfer(self, pbx: FakePbx) -> None:
+        session = VoiceSession(VoiceSessionClient(pbx.url, SECRET), TOKEN, _parsed(BRIEF_MENU))
+
+        assert (await session.destinations()).read
+        assert not session.transferred
+        assert session.reported is None
+        assert (await session.transfer(destination="support", mode="cold")).completed
+
+    async def test_does_not_wait_for_a_transfer_in_flight(self, pbx: FakePbx) -> None:
+        pbx.transfer_hold = asyncio.Event()
+        session = VoiceSession(VoiceSessionClient(pbx.url, SECRET), TOKEN, _parsed(BRIEF_MENU))
+        transfer = asyncio.create_task(session.transfer(destination="support", mode="warm"))
+        await pbx.transfer_arrived.wait()
+
+        assert (await session.destinations()).read
+
+        pbx.transfer_hold.set()
+        assert (await transfer).completed
+
+    async def test_a_consult_has_no_destinations(self, pbx: FakePbx) -> None:
+        session = VoiceSession(VoiceSessionClient(pbx.url, SECRET), TOKEN, _parsed(BRIEF_CONSULT))
+        result = await session.destinations()
+        assert result == DestinationsResult(
+            outcome="not_on_a_consult", message="a consult has no destinations"
+        )
         assert pbx.requests == []
 
 
