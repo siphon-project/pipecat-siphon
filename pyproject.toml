@@ -24,8 +24,8 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    # 1.16 for `pipecat.audio.g711` and the stream resampler bound to one pair of rates.
-    "pipecat-ai>=1.16.0,<2",
+    # 1.19 for serializers that turn one message into several frames (and back).
+    "pipecat-ai>=1.19.0,<2",
     # Already required by pipecat-ai at this range; named because voice_session imports it.
     "aiohttp>=3.11.12,<4",
 ]
@@ -67,7 +67,7 @@ dev = [
     # runs a call on local models only. Its tests import it and so need them, and they would skip
     # rather than run without them. They pull faster-whisper and kokoro-onnx with their native
     # wheels (ctranslate2, av, onnxruntime, espeakng-loader) into dev and CI, never into the wheel.
-    "pipecat-ai[anthropic,azure,cartesia,deepgram,elevenlabs,google,kokoro,ollama,openai,soniox,websocket,whisper]>=1.16.0,<2",
+    "pipecat-ai[anthropic,azure,cartesia,deepgram,elevenlabs,google,kokoro,ollama,openai,soniox,websocket,whisper]>=1.19.0,<2",
     # The ASGI server the example runs that fastapi app on. Same story: example-only, never
     # imported from src/, so the published wheel's dependencies are unchanged by either of these.
     "uvicorn>=0.32,<1",

@@ -45,7 +45,7 @@ jobs:
         run: pytest -q
 
   # ── The package's own pipecat floor ───────────────────────────────────────────────────────
-  # The job above resolves `[dev]` to the newest pipecat. The published wheel asks only for 1.16,
+  # The job above resolves `[dev]` to the newest pipecat. The published wheel asks only for 1.19,
   # and a claim nothing exercises is a claim that quietly stops being true — so the package's own
   # tests run against that floor, with only the extra it needs and none of the example's.
   #
@@ -62,7 +62,7 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - name: Install the package at its declared pipecat floor
-        run: pip install -e . "pipecat-ai[websocket]==1.16.0" pytest pytest-asyncio websockets
+        run: pip install -e . "pipecat-ai[websocket]==1.19.0" pytest pytest-asyncio websockets
       - name: Test the package only
         run: pytest -q tests/test_protocol.py tests/test_serializer.py tests/test_end_to_end.py tests/test_outbound.py tests/test_voice_session.py tests/test_pbx_moved.py
 

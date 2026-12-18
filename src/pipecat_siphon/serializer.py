@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-from collections import deque
 from typing import Any, Literal
 
 from loguru import logger
@@ -67,7 +66,8 @@ _SAMPLE_WIDTH = 2
 """Bytes per L16 sample. The wire is 16-bit linear PCM whenever ``encoding`` is L16."""
 
 
-class SiphonFrameSerializer(FrameSerializer):
+# pipecat 1.19's FrameSerializer.__init_subclass__ is untyped; subclassing it is the whole point.
+class SiphonFrameSerializer(FrameSerializer):  # type: ignore[no-untyped-call]
     """Serializer for the siphon-rtp media WebSocket protocol.
 
     siphon-rtp dials out as the WebSocket client, so a pipecat bot using this serializer is the
@@ -186,11 +186,6 @@ class SiphonFrameSerializer(FrameSerializer):
         # streaming resampler so their filter histories never mix.
         self._callee_resampler = create_stream_resampler()
         self._output_resampler = create_stream_resampler()
-        # deserialize() can only hand the transport one frame per WebSocket message, so a
-        # message that means two things (a turn start *and* an interruption) parks the tail
-        # here. The engine's takeover ticker emits a binary frame every ptime, so the queue
-        # drains within one packetization interval.
-        self._pending_frames: deque[Frame] = deque()
         self._send_only_warned = False
 
     @property
@@ -288,19 +283,24 @@ class SiphonFrameSerializer(FrameSerializer):
     # Pipecat frame -> siphon-rtp wire
     #
 
-    async def serialize(self, frame: Frame) -> str | bytes | None:
-        """Serialize a pipecat frame to a siphon-rtp WebSocket message.
+    async def serialize(self, frame: Frame) -> list[str | bytes]:
+        """Serialize a pipecat frame to siphon-rtp WebSocket messages.
 
         Audio becomes a binary frame in the negotiated format; everything else becomes a JSON
-        control envelope. Unhandled frames return ``None`` and are simply not sent.
+        control envelope. Unhandled frames give an empty list and are simply not sent.
 
         Args:
             frame: The pipecat frame to serialize.
 
         Returns:
-            ``bytes`` for a binary audio frame, ``str`` for a control frame, or ``None``.
+            ``bytes`` for a binary audio frame or ``str`` for a control frame, in a list; empty
+            when there is nothing to send.
 
         """
+        message = await self._serialize_one(frame)
+        return [message] if message is not None else []
+
+    async def _serialize_one(self, frame: Frame) -> str | bytes | None:
         if isinstance(frame, (EndFrame, CancelFrame)):
             reason = getattr(frame, "reason", None) or self._params.stop_reason
             return self._control(StopData(stream_id="", reason=str(reason)))
@@ -387,8 +387,8 @@ class SiphonFrameSerializer(FrameSerializer):
     # siphon-rtp wire -> pipecat frame
     #
 
-    async def deserialize(self, data: str | bytes) -> Frame | None:
-        """Deserialize one siphon-rtp WebSocket message into a pipecat frame.
+    async def deserialize(self, data: str | bytes) -> list[Frame]:
+        """Deserialize one siphon-rtp WebSocket message into pipecat frames.
 
         Binary messages become ``InputAudioRawFrame``; text messages are control envelopes.
         Malformed input is logged and dropped: the socket is untrusted, so nothing here raises.
@@ -397,14 +397,10 @@ class SiphonFrameSerializer(FrameSerializer):
             data: One WebSocket message, ``bytes`` for audio or ``str`` for control.
 
         Returns:
-            A pipecat frame, or ``None`` when the message maps to nothing.
+            The frames the message means, in order (a turn start and its interruption are two);
+            empty when it maps to nothing.
 
         """
-        frames = await self._deserialize_frames(data)
-        self._pending_frames.extend(frames)
-        return self._pending_frames.popleft() if self._pending_frames else None
-
-    async def _deserialize_frames(self, data: str | bytes) -> list[Frame]:
         if isinstance(data, (bytes, bytearray, memoryview)):
             audio = await self._deserialize_audio(bytes(data))
             return [audio] if audio is not None else []
@@ -526,9 +522,9 @@ class SiphonFrameSerializer(FrameSerializer):
             f"{self}: engine error {message.code}: {message.message} (fatal={message.fatal})"
         )
         if message.fatal:
-            # The engine closes the socket after a fatal error, so nothing more will arrive to
-            # drain a queued frame. CancelWorkerFrame is the one frame that reliably ends the
-            # pipeline from here, and it carries the reason for the logs.
+            # The engine closes the socket after a fatal error. CancelWorkerFrame is the one
+            # frame that reliably ends the pipeline from here, and it carries the reason for the
+            # logs.
             return [CancelWorkerFrame(reason=f"{message.code}: {message.message}")]
         # `ErrorFrame.fatal` is deprecated in pipecat 1.8 and goes away in 2.0. Nothing is lost:
         # false was the default, and the engine's own fatal errors take the branch above.
