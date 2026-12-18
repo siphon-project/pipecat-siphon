@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.8] - 2026-12-18
+
 ### Changed
 
 - **pipecat 1.19 is the floor; the serializer returns lists.** `deserialize()` returns every frame
