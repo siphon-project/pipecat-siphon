@@ -95,8 +95,8 @@ async def test_turns_come_from_the_engine_vad() -> None:
     started = await serializer.deserialize(wire.SPEECH_STARTED)
     stopped = await serializer.deserialize(wire.SPEECH_STOPPED)
 
-    assert isinstance(started, VADUserStartedSpeakingFrame)
-    assert isinstance(stopped, VADUserStoppedSpeakingFrame)
+    assert [type(frame) for frame in started] == [VADUserStartedSpeakingFrame]
+    assert [type(frame) for frame in stopped] == [VADUserStoppedSpeakingFrame]
 
 
 def test_the_transport_writes_one_frame_per_ptime_at_the_wire_rate() -> None:

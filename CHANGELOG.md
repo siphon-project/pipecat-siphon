@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **pipecat 1.19 is the floor; the serializer returns lists.** `deserialize()` returns every frame
+  a message means, in order, and `serialize()` a list of messages, as pipecat 1.19 asks; the
+  single-frame shape it deprecated logged a warning on every message and goes away in 2.0. A
+  speech start with `auto_interrupt` now hands the pipeline its `UserStartedSpeakingFrame` and
+  `InterruptionWorkerFrame` together, where the interruption used to wait in a queue for the next
+  message, up to one ptime later. Code that calls `deserialize()` or `serialize()` directly gets a
+  list, empty when there is nothing.
+
 ## [0.7.7] - 2026-12-16
 
 ### Added

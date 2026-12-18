@@ -38,7 +38,7 @@ is the sanctioned shape for an integration like this one.
 pip install pipecat-siphon
 ```
 
-It depends on `pipecat-ai>=1.16.0,<2` and nothing else. Tested with pipecat 1.17.0. Python 3.11 or newer, matching pipecat.
+It depends on `pipecat-ai>=1.19.0,<2` and nothing else. Tested with pipecat 1.19.0. Python 3.11 or newer, matching pipecat.
 
 ## The shape of the integration
 
@@ -319,9 +319,8 @@ engine-side turn taking, no local VAD:
 If you would rather drive the turn explicitly, set `speech_frames="user"` and wire
 `ExternalUserTurnStartStrategy` / `ExternalUserTurnStopStrategy`. That strategy is constructed with
 interruptions disabled, so `auto_interrupt=True` (the default) also emits an
-`InterruptionWorkerFrame` after the `UserStartedSpeakingFrame`. Pipecat's serializer API hands the
-transport one frame per WebSocket message, so the second frame is queued and drains on the next
-message — at most one ptime later, since the engine's takeover ticker never stops sending.
+`InterruptionWorkerFrame` after the `UserStartedSpeakingFrame`; both come from the same WebSocket
+message and reach the pipeline together.
 
 Barge-in in the other direction is automatic: any `InterruptionFrame` in the pipeline becomes a
 `clear` on the wire.
@@ -762,7 +761,7 @@ checkout to build either from source instead. Not part of CI yet; see
 
 | | Verified against |
 |---|---|
-| pipecat | `pipecat-ai` 1.17.0 on Python 3.11 and 3.13, whole suite. The package's own floor, 1.16.0, is tested too, with the package's tests alone. |
+| pipecat | `pipecat-ai` 1.19.0 on Python 3.11 and 3.13, whole suite. The package's own floor, 1.19.0, is tested too, with the package's tests alone. |
 | SIPhon RTP engine (siphon-rtp) | 0.15.2, end to end through the harness under `integration/`. The bridge protocol lives in `crates/siphon-rtp-media/src/bridge/protocol.rs`, and that file has not been touched since before 0.2.0 — its diff across every release since is empty — so the same bytes work against every release from 0.2.x to 0.15.x alike. What those releases add is surface a *controller* uses: the wire-rate and detector knobs (0.3.0), callers a takeover can terminate (0.3.0), the attach/detach bridge lifecycle (0.4.0), and since then fax, SRTP answer tags, a setup timeout and fuzzing. None of it changes the wire this package speaks. |
 | SIPhon SIP engine (siphon-sip) | 1.15.0 for the harness; 1.7.0 is the floor, being the release that carries `ws_sample_rate` and the other 0.3.0 profile flags through to the engine. Not a dependency of this package — the serializer never sees the signalling side. |
 | Python | 3.13 (declared support 3.11+, matching pipecat's floor) |

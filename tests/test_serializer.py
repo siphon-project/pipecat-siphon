@@ -15,6 +15,7 @@ from pipecat.frames.frames import (
     EndFrame,
     EndWorkerFrame,
     ErrorFrame,
+    Frame,
     InputAudioRawFrame,
     InputDTMFFrame,
     InterruptionFrame,
@@ -96,8 +97,22 @@ async def make_serializer(
     """Build a serializer that has been set up by the pipeline and seen the engine's ``start``."""
     serializer = SiphonFrameSerializer(params=params)
     await serializer.setup(pipeline_setup(audio_in_sample_rate, audio_out_sample_rate))
-    assert await serializer.deserialize(start_text) is None
+    assert await deserialize_one(serializer, start_text) is None
     return serializer
+
+
+async def deserialize_one(serializer: SiphonFrameSerializer, data: str | bytes) -> Frame | None:
+    """Deserialize a message that means at most one frame: the frame, or None for none."""
+    frames = await serializer.deserialize(data)
+    assert isinstance(frames, list) and len(frames) <= 1, frames
+    return frames[0] if frames else None
+
+
+async def serialize_one(serializer: SiphonFrameSerializer, frame: Frame) -> str | bytes | None:
+    """Serialize a frame that makes at most one message: the message, or None for none."""
+    messages = await serializer.serialize(frame)
+    assert isinstance(messages, list) and len(messages) <= 1, messages
+    return messages[0] if messages else None
 
 
 #
@@ -125,13 +140,13 @@ async def test_the_wire_rate_from_start_overrides_the_configured_assumption() ->
     serializer = SiphonFrameSerializer(params=params)
     assert serializer.wire_sample_rate == 8000
     await serializer.setup(pipeline_setup())
-    await serializer.deserialize(wire.START_16K)
+    await deserialize_one(serializer, wire.START_16K)
     assert serializer.wire_sample_rate == 16000
 
 
 async def test_media_renegotiate_moves_the_wire_rate_mid_stream() -> None:
     serializer = await make_serializer(wire.START_8K)
-    assert await serializer.deserialize(wire.MEDIA_RENEGOTIATE) is None
+    assert await deserialize_one(serializer, wire.MEDIA_RENEGOTIATE) is None
     assert serializer.wire_sample_rate == 24000
 
 
@@ -146,21 +161,21 @@ async def test_audio_keeps_flowing_both_ways_across_a_wire_rate_renegotiation() 
         num_channels=1,
     )
     for _ in range(10):
-        await serializer.deserialize(uplink_8k)
-        await serializer.serialize(downlink)
+        await deserialize_one(serializer, uplink_8k)
+        await serialize_one(serializer, downlink)
 
-    assert await serializer.deserialize(wire.MEDIA_RENEGOTIATE) is None
+    assert await deserialize_one(serializer, wire.MEDIA_RENEGOTIATE) is None
     assert serializer.media_format.encoding is Encoding.L16
 
     uplink_24k = tone(480, sample_rate=24000)
     produced_in = 0
     produced_out = 0
     for _ in range(50):
-        frame = await serializer.deserialize(uplink_24k)
+        frame = await deserialize_one(serializer, uplink_24k)
         if isinstance(frame, InputAudioRawFrame):
             assert frame.sample_rate == PIPELINE_IN_RATE
             produced_in += len(frame.audio)
-        payload = await serializer.serialize(downlink)
+        payload = await serialize_one(serializer, downlink)
         if payload is not None:
             assert isinstance(payload, bytes)
             produced_out += len(payload)
@@ -178,14 +193,14 @@ async def test_an_interruption_drops_the_tail_the_downlink_resampler_was_holding
         num_channels=1,
     )
     for _ in range(20):
-        await serializer.serialize(speech)
+        await serialize_one(serializer, speech)
 
-    await serializer.serialize(InterruptionFrame())
+    await serialize_one(serializer, InterruptionFrame())
 
     silence = OutputAudioRawFrame(audio=bytes(960), sample_rate=PIPELINE_OUT_RATE, num_channels=1)
     after = b""
     for _ in range(20):
-        payload = await serializer.serialize(silence)
+        payload = await serialize_one(serializer, silence)
         if isinstance(payload, bytes):
             after += payload
     assert after == bytes(len(after))
@@ -206,7 +221,7 @@ async def test_a_tee_start_reports_send_only_stereo_with_track_labels() -> None:
 async def test_binary_uplink_at_the_pipeline_rate_needs_no_resampling() -> None:
     serializer = await make_serializer(wire.START_16K, audio_in_sample_rate=16000)
     payload = tone(320, sample_rate=16000)  # 20 ms at 16 kHz
-    frame = await serializer.deserialize(payload)
+    frame = await deserialize_one(serializer, payload)
     assert isinstance(frame, InputAudioRawFrame)
     assert frame.sample_rate == 16000
     assert frame.num_channels == 1
@@ -225,7 +240,7 @@ async def drain_uplink(
     total = 0
     produced = 0
     for _ in range(frames):
-        frame = await serializer.deserialize(payload)
+        frame = await deserialize_one(serializer, payload)
         if frame is None:
             continue
         assert isinstance(frame, InputAudioRawFrame)
@@ -260,7 +275,7 @@ async def test_a_stereo_uplink_keeps_only_the_caller_by_default() -> None:
     payload = stereo_tone(320, sample_rate=16000)
     assert len(payload) == serializer.media_format.frame_bytes
 
-    frame = await serializer.deserialize(payload)
+    frame = await deserialize_one(serializer, payload)
     assert isinstance(frame, InputAudioRawFrame)
     assert frame.num_channels == 1
     assert frame.audio == tone(320, sample_rate=16000)
@@ -271,7 +286,7 @@ async def test_a_stereo_uplink_can_select_the_callee_channel() -> None:
     serializer = await make_serializer(
         wire.START_TEE_STEREO, params=params, audio_in_sample_rate=16000
     )
-    frame = await serializer.deserialize(stereo_tone(320, sample_rate=16000))
+    frame = await deserialize_one(serializer, stereo_tone(320, sample_rate=16000))
     assert isinstance(frame, InputAudioRawFrame)
     assert frame.num_channels == 1
     # Channel 1 is the callee: the 880 Hz half-amplitude leg, not the caller's 440 Hz.
@@ -285,7 +300,7 @@ async def test_a_stereo_uplink_can_stay_interleaved() -> None:
         wire.START_TEE_STEREO, params=params, audio_in_sample_rate=16000
     )
     payload = stereo_tone(320, sample_rate=16000)
-    frame = await serializer.deserialize(payload)
+    frame = await deserialize_one(serializer, payload)
     assert isinstance(frame, InputAudioRawFrame)
     assert frame.num_channels == 2
     assert frame.audio == payload
@@ -296,7 +311,7 @@ async def test_a_stereo_uplink_can_be_mixed_to_mono() -> None:
     serializer = await make_serializer(
         wire.START_TEE_STEREO, params=params, audio_in_sample_rate=16000
     )
-    frame = await serializer.deserialize(stereo_tone(320, sample_rate=16000))
+    frame = await deserialize_one(serializer, stereo_tone(320, sample_rate=16000))
     assert isinstance(frame, InputAudioRawFrame)
     assert frame.num_channels == 1
     assert len(frame.audio) == 640
@@ -311,7 +326,7 @@ async def test_a_big_endian_wire_is_byte_swapped_on_the_way_in() -> None:
     host_order = tone(160, sample_rate=8000)
     big_endian = struct.pack(">160h", *struct.unpack("<160h", host_order))
 
-    frame = await serializer.deserialize(big_endian)
+    frame = await deserialize_one(serializer, big_endian)
     assert isinstance(frame, InputAudioRawFrame)
     assert frame.audio == host_order
 
@@ -322,7 +337,7 @@ async def test_a_mu_law_wire_is_decoded_to_linear_pcm() -> None:
         StartData(stream_id="s", call_id="c", direction=Direction.DUPLEX, media=media)
     )
     serializer = await make_serializer(start, audio_in_sample_rate=8000)
-    frame = await serializer.deserialize(bytes(range(160)))
+    frame = await deserialize_one(serializer, bytes(range(160)))
     assert isinstance(frame, InputAudioRawFrame)
     assert frame.sample_rate == 8000
     assert len(frame.audio) == 320
@@ -366,7 +381,7 @@ async def test_g711_uplink_decodes_the_itu_reference_points(
     encoding: Encoding, codes: bytes, linear: tuple[int, ...]
 ) -> None:
     serializer = await g711_serializer(encoding)
-    frame = await serializer.deserialize(codes)
+    frame = await deserialize_one(serializer, codes)
     assert isinstance(frame, InputAudioRawFrame)
     assert struct.unpack(f"<{len(codes)}h", frame.audio) == linear
 
@@ -380,8 +395,8 @@ async def test_g711_downlink_encodes_to_the_reference_code_words(
 ) -> None:
     serializer = await g711_serializer(encoding)
     audio = struct.pack(f"<{len(ENCODE_INPUT)}h", *ENCODE_INPUT)
-    payload = await serializer.serialize(
-        OutputAudioRawFrame(audio=audio, sample_rate=8000, num_channels=1)
+    payload = await serialize_one(
+        serializer, OutputAudioRawFrame(audio=audio, sample_rate=8000, num_channels=1)
     )
     assert payload == expected
 
@@ -398,8 +413,8 @@ async def test_downlink_audio_is_resampled_into_the_negotiated_wire_rate() -> No
     total = 0
     produced = 0
     for _ in range(50):
-        payload = await serializer.serialize(
-            OutputAudioRawFrame(audio=audio, sample_rate=16000, num_channels=1)
+        payload = await serialize_one(
+            serializer, OutputAudioRawFrame(audio=audio, sample_rate=16000, num_channels=1)
         )
         if payload is None:
             continue
@@ -414,8 +429,8 @@ async def test_downlink_audio_is_resampled_into_the_negotiated_wire_rate() -> No
 async def test_downlink_audio_passes_through_untouched_when_the_rates_already_match() -> None:
     serializer = await make_serializer(wire.START_16K)
     audio = tone(320, sample_rate=16000)
-    payload = await serializer.serialize(
-        OutputAudioRawFrame(audio=audio, sample_rate=16000, num_channels=1)
+    payload = await serialize_one(
+        serializer, OutputAudioRawFrame(audio=audio, sample_rate=16000, num_channels=1)
     )
     assert payload == audio
 
@@ -427,8 +442,8 @@ async def test_downlink_audio_is_byte_swapped_for_a_big_endian_wire() -> None:
     )
     serializer = await make_serializer(start)
     audio = tone(160, sample_rate=8000)
-    payload = await serializer.serialize(
-        OutputAudioRawFrame(audio=audio, sample_rate=8000, num_channels=1)
+    payload = await serialize_one(
+        serializer, OutputAudioRawFrame(audio=audio, sample_rate=8000, num_channels=1)
     )
     assert isinstance(payload, bytes)
     assert payload == struct.pack(">160h", *struct.unpack("<160h", audio))
@@ -441,8 +456,8 @@ async def test_downlink_audio_is_duplicated_across_a_stereo_wire() -> None:
     )
     serializer = await make_serializer(start)
     audio = tone(160, sample_rate=8000)
-    payload = await serializer.serialize(
-        OutputAudioRawFrame(audio=audio, sample_rate=8000, num_channels=1)
+    payload = await serialize_one(
+        serializer, OutputAudioRawFrame(audio=audio, sample_rate=8000, num_channels=1)
     )
     assert isinstance(payload, bytes)
     assert len(payload) == 2 * len(audio)
@@ -451,10 +466,11 @@ async def test_downlink_audio_is_duplicated_across_a_stereo_wire() -> None:
 
 async def test_a_stereo_pipeline_frame_is_folded_to_mono_for_a_mono_wire() -> None:
     serializer = await make_serializer(wire.START_8K)
-    payload = await serializer.serialize(
+    payload = await serialize_one(
+        serializer,
         OutputAudioRawFrame(
             audio=stereo_tone(160, sample_rate=8000), sample_rate=8000, num_channels=2
-        )
+        ),
     )
     assert isinstance(payload, bytes)
     assert len(payload) == 320
@@ -462,16 +478,17 @@ async def test_a_stereo_pipeline_frame_is_folded_to_mono_for_a_mono_wire() -> No
 
 async def test_a_send_only_stream_never_gets_audio_written_back_into_it() -> None:
     serializer = await make_serializer(wire.START_TEE_STEREO)
-    payload = await serializer.serialize(
-        OutputAudioRawFrame(audio=tone(320, sample_rate=16000), sample_rate=16000, num_channels=1)
+    payload = await serialize_one(
+        serializer,
+        OutputAudioRawFrame(audio=tone(320, sample_rate=16000), sample_rate=16000, num_channels=1),
     )
     assert payload is None
 
 
 async def test_an_empty_audio_frame_serializes_to_nothing() -> None:
     serializer = await make_serializer(wire.START_8K)
-    payload = await serializer.serialize(
-        OutputAudioRawFrame(audio=b"", sample_rate=8000, num_channels=1)
+    payload = await serialize_one(
+        serializer, OutputAudioRawFrame(audio=b"", sample_rate=8000, num_channels=1)
     )
     assert payload is None
 
@@ -483,19 +500,19 @@ async def test_an_empty_audio_frame_serializes_to_nothing() -> None:
 
 async def test_an_interruption_becomes_a_clear_addressed_to_the_stream() -> None:
     serializer = await make_serializer(wire.START_8K)
-    payload = await serializer.serialize(InterruptionFrame())
+    payload = await serialize_one(serializer, InterruptionFrame())
     assert payload == wire.CLEAR_BARGE_IN
 
 
 async def test_an_end_frame_becomes_a_stop_carrying_its_reason() -> None:
     serializer = await make_serializer(wire.START_8K)
-    payload = await serializer.serialize(EndFrame(reason="call_ended"))
+    payload = await serialize_one(serializer, EndFrame(reason="call_ended"))
     assert payload == wire.STOP
 
 
 async def test_a_cancel_frame_becomes_a_stop_with_the_configured_default_reason() -> None:
     serializer = await make_serializer(wire.START_8K)
-    payload = await serializer.serialize(CancelFrame())
+    payload = await serialize_one(serializer, CancelFrame())
     assert isinstance(payload, str)
     assert json.loads(payload) == {
         "type": "stop",
@@ -505,10 +522,11 @@ async def test_a_cancel_frame_becomes_a_stop_with_the_configured_default_reason(
 
 async def test_a_named_transport_message_becomes_an_event_with_that_name() -> None:
     serializer = await make_serializer(wire.START_8K)
-    payload = await serializer.serialize(
+    payload = await serialize_one(
+        serializer,
         OutputTransportMessageFrame(
             message={"name": "transcription", "payload": {"text": "hello", "final": True}}
-        )
+        ),
     )
     assert isinstance(payload, str)
     assert json.loads(payload) == {
@@ -523,7 +541,7 @@ async def test_a_named_transport_message_becomes_an_event_with_that_name() -> No
 
 async def test_an_unnamed_transport_message_is_wrapped_under_the_default_event_name() -> None:
     serializer = await make_serializer(wire.START_8K)
-    payload = await serializer.serialize(OutputTransportMessageFrame(message={"foo": "bar"}))
+    payload = await serialize_one(serializer, OutputTransportMessageFrame(message={"foo": "bar"}))
     assert isinstance(payload, str)
     assert json.loads(payload)["data"]["name"] == "pipecat"
     assert json.loads(payload)["data"]["payload"] == {"foo": "bar"}
@@ -531,27 +549,27 @@ async def test_an_unnamed_transport_message_is_wrapped_under_the_default_event_n
 
 async def test_an_rtvi_transport_message_is_not_forwarded_to_the_engine() -> None:
     serializer = await make_serializer(wire.START_8K)
-    payload = await serializer.serialize(
-        OutputTransportMessageFrame(message={"label": "rtvi-ai", "type": "anything"})
+    payload = await serialize_one(
+        serializer, OutputTransportMessageFrame(message={"label": "rtvi-ai", "type": "anything"})
     )
     assert payload is None
 
 
 async def test_an_unmapped_frame_serializes_to_nothing() -> None:
     serializer = await make_serializer(wire.START_8K)
-    assert await serializer.serialize(TextFrame(text="hello")) is None
+    assert await serialize_one(serializer, TextFrame(text="hello")) is None
 
 
 async def test_control_frames_are_dropped_while_the_stream_id_is_still_unknown() -> None:
     serializer = SiphonFrameSerializer()
     await serializer.setup(pipeline_setup())
-    assert await serializer.serialize(InterruptionFrame()) is None
+    assert await serialize_one(serializer, InterruptionFrame()) is None
 
 
 async def test_a_stream_id_supplied_up_front_addresses_control_frames_before_start() -> None:
     serializer = SiphonFrameSerializer(stream_id=wire.STREAM_ID)
     await serializer.setup(pipeline_setup())
-    assert await serializer.serialize(InterruptionFrame()) == wire.CLEAR_BARGE_IN
+    assert await serialize_one(serializer, InterruptionFrame()) == wire.CLEAR_BARGE_IN
 
 
 #
@@ -561,8 +579,8 @@ async def test_a_stream_id_supplied_up_front_addresses_control_frames_before_sta
 
 async def test_speech_edges_default_to_the_vad_frames_pipecat_turn_taking_consumes() -> None:
     serializer = await make_serializer(wire.START_8K)
-    started = await serializer.deserialize(wire.SPEECH_STARTED)
-    stopped = await serializer.deserialize(wire.SPEECH_STOPPED)
+    started = await deserialize_one(serializer, wire.SPEECH_STARTED)
+    stopped = await deserialize_one(serializer, wire.SPEECH_STOPPED)
     assert isinstance(started, VADUserStartedSpeakingFrame)
     assert isinstance(stopped, VADUserStoppedSpeakingFrame)
 
@@ -571,36 +589,35 @@ async def test_speech_edges_can_be_emitted_as_user_turn_frames_with_an_interrupt
     params = SiphonFrameSerializer.InputParams(speech_frames="user", auto_interrupt=True)
     serializer = await make_serializer(wire.START_8K, params=params)
 
+    # The turn start and its interruption come from the one message, in that order.
     started = await serializer.deserialize(wire.SPEECH_STARTED)
-    assert isinstance(started, UserStartedSpeakingFrame)
-    # deserialize() can only hand back one frame per message, so the interruption is queued and
-    # drains on the next message: at most one ptime later, since the engine keeps ticking.
-    queued = await serializer.deserialize(wire.MARK)
-    assert isinstance(queued, InterruptionWorkerFrame)
-    # Nothing is lost while the queue drains: the mark that carried the drain is next in line.
-    carried = await serializer.deserialize(wire.SPEECH_STOPPED)
-    assert isinstance(carried, BotStoppedSpeakingFrame)
-    stopped = await serializer.deserialize(wire.MARK)
-    assert isinstance(stopped, UserStoppedSpeakingFrame)
+    assert [type(frame) for frame in started] == [UserStartedSpeakingFrame, InterruptionWorkerFrame]
+    # Nothing is held back for a later message: the next ones map to their own frames alone.
+    stopped = await serializer.deserialize(wire.SPEECH_STOPPED)
+    assert [type(frame) for frame in stopped] == [UserStoppedSpeakingFrame]
+    mark = await serializer.deserialize(wire.MARK)
+    assert [type(frame) for frame in mark] == [BotStoppedSpeakingFrame]
 
 
 async def test_speech_edges_without_auto_interrupt_emit_only_the_turn_frame() -> None:
     params = SiphonFrameSerializer.InputParams(speech_frames="user", auto_interrupt=False)
     serializer = await make_serializer(wire.START_8K, params=params)
-    assert isinstance(await serializer.deserialize(wire.SPEECH_STARTED), UserStartedSpeakingFrame)
-    assert await serializer.deserialize(wire.SPEECH_STOPPED) is not None
+    assert isinstance(
+        await deserialize_one(serializer, wire.SPEECH_STARTED), UserStartedSpeakingFrame
+    )
+    assert await deserialize_one(serializer, wire.SPEECH_STOPPED) is not None
 
 
 async def test_speech_edges_can_be_ignored_entirely() -> None:
     params = SiphonFrameSerializer.InputParams(speech_frames="none")
     serializer = await make_serializer(wire.START_8K, params=params)
-    assert await serializer.deserialize(wire.SPEECH_STARTED) is None
-    assert await serializer.deserialize(wire.SPEECH_STOPPED) is None
+    assert await deserialize_one(serializer, wire.SPEECH_STARTED) is None
+    assert await deserialize_one(serializer, wire.SPEECH_STOPPED) is None
 
 
 async def test_a_dtmf_digit_becomes_an_input_dtmf_frame() -> None:
     serializer = await make_serializer(wire.START_8K)
-    frame = await serializer.deserialize(wire.DTMF)
+    frame = await deserialize_one(serializer, wire.DTMF)
     assert isinstance(frame, InputDTMFFrame)
     assert frame.button.value == "5"
 
@@ -619,7 +636,7 @@ async def test_every_keypad_digit_pipecat_models_maps_through(digit: str) -> Non
             },
         }
     )
-    frame = await serializer.deserialize(text)
+    frame = await deserialize_one(serializer, text)
     assert isinstance(frame, InputDTMFFrame)
     assert frame.button.value == digit
 
@@ -638,31 +655,31 @@ async def test_the_abcd_digits_pipecat_does_not_model_are_dropped(digit: str) ->
             },
         }
     )
-    assert await serializer.deserialize(text) is None
+    assert await deserialize_one(serializer, text) is None
 
 
 async def test_a_mark_reports_the_playout_boundary_as_bot_stopped_speaking() -> None:
     serializer = await make_serializer(wire.START_8K)
-    assert isinstance(await serializer.deserialize(wire.MARK), BotStoppedSpeakingFrame)
-    assert isinstance(await serializer.deserialize(wire.MARK_CLEARED), BotStoppedSpeakingFrame)
+    assert isinstance(await deserialize_one(serializer, wire.MARK), BotStoppedSpeakingFrame)
+    assert isinstance(await deserialize_one(serializer, wire.MARK_CLEARED), BotStoppedSpeakingFrame)
 
 
 async def test_marks_can_be_left_unmapped() -> None:
     params = SiphonFrameSerializer.InputParams(emit_bot_speaking_frames=False)
     serializer = await make_serializer(wire.START_8K, params=params)
-    assert await serializer.deserialize(wire.MARK) is None
+    assert await deserialize_one(serializer, wire.MARK) is None
 
 
 async def test_stop_ends_the_pipeline_gracefully() -> None:
     serializer = await make_serializer(wire.START_8K)
-    frame = await serializer.deserialize(wire.STOP)
+    frame = await deserialize_one(serializer, wire.STOP)
     assert isinstance(frame, EndWorkerFrame)
     assert frame.reason == "call_ended"
 
 
 async def test_a_fatal_error_cancels_the_pipeline_and_carries_the_reason() -> None:
     serializer = await make_serializer(wire.START_8K)
-    frame = await serializer.deserialize(wire.ERROR_FATAL)
+    frame = await deserialize_one(serializer, wire.ERROR_FATAL)
     assert isinstance(frame, CancelWorkerFrame)
     assert frame.reason == "unsupported_encoding: inline play_start is not supported"
 
@@ -680,7 +697,7 @@ async def test_a_non_fatal_error_surfaces_as_an_error_frame() -> None:
             },
         }
     )
-    frame = await serializer.deserialize(text)
+    frame = await deserialize_one(serializer, text)
     assert isinstance(frame, ErrorFrame)
     assert frame.fatal is False
     assert frame.error == "queue_overflow: downlink queue full"
@@ -688,14 +705,14 @@ async def test_a_non_fatal_error_surfaces_as_an_error_frame() -> None:
 
 async def test_an_engine_event_is_logged_and_not_pushed_as_a_frame() -> None:
     serializer = await make_serializer(wire.START_8K)
-    assert await serializer.deserialize(wire.EVENT) is None
+    assert await deserialize_one(serializer, wire.EVENT) is None
 
 
 async def test_server_to_engine_verbs_arriving_from_the_engine_are_ignored() -> None:
     serializer = await make_serializer(wire.START_8K)
-    assert await serializer.deserialize(wire.PLAY_START_BINARY) is None
-    assert await serializer.deserialize(wire.PLAY_STOP) is None
-    assert await serializer.deserialize(wire.CLEAR_BARGE_IN) is None
+    assert await deserialize_one(serializer, wire.PLAY_START_BINARY) is None
+    assert await deserialize_one(serializer, wire.PLAY_STOP) is None
+    assert await deserialize_one(serializer, wire.CLEAR_BARGE_IN) is None
 
 
 #
@@ -717,28 +734,28 @@ async def test_server_to_engine_verbs_arriving_from_the_engine_are_ignored() -> 
 )
 async def test_malformed_control_frames_are_dropped_rather_than_raised(text: str) -> None:
     serializer = await make_serializer(wire.START_8K)
-    assert await serializer.deserialize(text) is None
+    assert await deserialize_one(serializer, text) is None
 
 
 async def test_an_empty_binary_frame_is_dropped() -> None:
     serializer = await make_serializer(wire.START_8K)
-    assert await serializer.deserialize(b"") is None
+    assert await deserialize_one(serializer, b"") is None
 
 
 async def test_a_binary_frame_with_a_dangling_byte_is_dropped() -> None:
     serializer = await make_serializer(wire.START_8K, audio_in_sample_rate=8000)
-    assert await serializer.deserialize(tone(160, sample_rate=8000) + b"\x01") is None
+    assert await deserialize_one(serializer, tone(160, sample_rate=8000) + b"\x01") is None
 
 
 async def test_a_stereo_frame_with_a_dangling_sample_is_dropped() -> None:
     serializer = await make_serializer(wire.START_TEE_STEREO, audio_in_sample_rate=16000)
-    assert await serializer.deserialize(stereo_tone(320, sample_rate=16000)[:-2]) is None
+    assert await deserialize_one(serializer, stereo_tone(320, sample_rate=16000)[:-2]) is None
 
 
 async def test_a_short_binary_frame_is_still_decoded() -> None:
     # The engine frames on ptime, but nothing in the protocol forbids a shorter binary frame.
     serializer = await make_serializer(wire.START_8K, audio_in_sample_rate=8000)
-    frame = await serializer.deserialize(tone(8, sample_rate=8000))
+    frame = await deserialize_one(serializer, tone(8, sample_rate=8000))
     assert isinstance(frame, InputAudioRawFrame)
     assert len(frame.audio) == 16
 
@@ -747,6 +764,6 @@ async def test_binary_audio_arriving_before_start_uses_the_configured_assumption
     params = SiphonFrameSerializer.InputParams(wire_sample_rate=8000)
     serializer = SiphonFrameSerializer(params=params)
     await serializer.setup(pipeline_setup(audio_in_sample_rate=8000))
-    frame = await serializer.deserialize(tone(160, sample_rate=8000))
+    frame = await deserialize_one(serializer, tone(160, sample_rate=8000))
     assert isinstance(frame, InputAudioRawFrame)
     assert frame.sample_rate == 8000
