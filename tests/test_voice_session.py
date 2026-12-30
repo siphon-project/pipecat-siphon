@@ -27,6 +27,7 @@ from pbx_fixtures import (
     BRIEF_MENU,
     BRIEF_OPEN,
     BRIEF_PLACED_CALL,
+    BRIEF_WEB_CALL,
     CONNECT_REFUSED_IP_WITHOUT_NETWORK,
     CONNECT_REFUSED_NAME_WITHOUT_DOMAIN,
     CONNECT_REFUSED_NO_DOMAIN_OR_NETWORK,
@@ -93,6 +94,7 @@ from pipecat_siphon.pbx import (
     TransferResult,
     VoiceSession,
     VoiceSessionClient,
+    WebCall,
     encode_originate,
     encode_ready,
     encode_report,
@@ -108,6 +110,7 @@ from pipecat_siphon.pbx.voice_session import (
     MAX_REPORTED_OPTION,
     MAX_REPORTED_REASON,
     MAX_TRANSFER_SUMMARY,
+    MAX_WEB_CALL_MARKER,
     ORIGINATE_TIMEOUT_SECONDS,
     RECORDING_STOP_TIMEOUT_SECONDS,
     TRANSFER_TIMEOUT_SECONDS,
@@ -1041,6 +1044,71 @@ class TestPlacedCall:
         assert brief is not None
         assert brief.external_ref is None
         assert brief.instructions == "Confirm the delivery window."
+
+
+class TestWebCall:
+    """A call from a browser on a web-call token says which one it is."""
+
+    TOKEN_ID = "5a7c1d3e-0000-4000-8000-000000000001"
+
+    @staticmethod
+    def _brief(web_call: Any) -> SessionBrief:
+        document = json.loads(BRIEF_WEB_CALL)
+        document["web_call"] = web_call
+        brief = parse_brief(json.dumps(document).encode())
+        assert brief is not None
+        assert brief.instructions == "Confirm the delivery window."
+        return brief
+
+    def test_a_web_call_names_its_token_and_marker(self) -> None:
+        brief = parse_brief(BRIEF_WEB_CALL)
+        assert brief is not None
+        assert brief.web_call == WebCall(id=self.TOKEN_ID, marker="order-77")
+        assert brief.external_ref is None
+        assert brief.context is not None
+        assert brief.context.direction == "inbound"
+
+    def test_a_token_without_a_marker_has_none(self) -> None:
+        assert self._brief({"id": self.TOKEN_ID}).web_call == WebCall(id=self.TOKEN_ID)
+
+    @pytest.mark.parametrize("raw", [BRIEF_MENU, BRIEF_PLACED_CALL])
+    def test_any_other_call_has_none(self, raw: bytes) -> None:
+        brief = parse_brief(raw)
+        assert brief is not None
+        assert brief.web_call is None
+
+    @pytest.mark.parametrize("marker", ["a", "Order_7:9f3c-2.1", "x" * MAX_WEB_CALL_MARKER])
+    def test_every_marker_the_pbx_accepts_is_read(self, marker: str) -> None:
+        web_call = self._brief({"id": self.TOKEN_ID, "marker": marker}).web_call
+        assert web_call == WebCall(id=self.TOKEN_ID, marker=marker)
+
+    @pytest.mark.parametrize(
+        "marker",
+        [
+            "",
+            "x" * (MAX_WEB_CALL_MARKER + 1),
+            "order 77",
+            "order-77\n",
+            "order/77",
+            "bestelling-\u00e9",
+            "\u0667",
+            7,
+            None,
+            ["order-77"],
+        ],
+    )
+    def test_a_marker_the_pbx_would_refuse_loses_only_the_marker(self, marker: Any) -> None:
+        web_call = self._brief({"id": self.TOKEN_ID, "marker": marker}).web_call
+        assert web_call == WebCall(id=self.TOKEN_ID, marker=None)
+
+    @pytest.mark.parametrize(
+        "web_call",
+        [None, "order-77", ["order-77"], {}, {"marker": "order-77"}, {"id": ""}, {"id": 7}],
+    )
+    def test_a_malformed_web_call_is_left_out_and_the_brief_still_served(
+        self, web_call: Any
+    ) -> None:
+        assert self._brief(web_call).web_call is None
 
 
 class TestConsult:
