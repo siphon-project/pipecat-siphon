@@ -3986,6 +3986,18 @@ class TestTransferOnABriefedCall:
         await asyncio.sleep(0.1)
         assert worker.ended()
 
+    async def test_a_queued_verdict_on_an_open_socket_says_nothing_yet(self, pbx: Any) -> None:
+        """The caller is in the queue already: the model must not speak on the stream they left."""
+        pbx.transfer_body = b'{"outcome":"queued"}'
+        briefed, worker = _briefed_call(pbx, _destinations_brief())
+
+        await briefed.transfer_call(_ResultOnly({"destination": "support", "mode": "cold"}))
+
+        assert worker.notes_to_the_model() == []
+        assert briefed.transfer_hold.holding
+        await asyncio.sleep(0.1)
+        assert worker.ended()
+
     async def test_a_number_when_any_number_is_allowed(self, pbx: Any) -> None:
         briefed, _ = _briefed_call(pbx, _destinations_brief())
         call = _ResultOnly({"number": "+15550142", "mode": "refer"})
@@ -4269,6 +4281,27 @@ class TestAWarmTransferOutlivesTheSocket:
 
         assert briefed.session.transferred
         assert briefed.sessions.held(PBX_TOKEN) is None
+
+    async def test_a_caller_put_in_a_queue_can_come_back(self, pbx: Any) -> None:
+        """The PBX closes the socket, then answers `queued`. No failure to tell anyone about."""
+        pbx.delay = 0.1
+        pbx.transfer_body = b'{"outcome":"queued"}'
+        briefed, worker = _briefed_call(pbx, _destinations_brief())
+        asking = asyncio.create_task(
+            briefed.transfer_call(_ResultOnly({"destination": "support", "mode": "cold"}))
+        )
+        await asyncio.sleep(0.05)
+        briefed.detach(worker)
+        asking.cancel()
+        await asyncio.sleep(0.2)
+
+        assert worker.notes_to_the_model() == []
+        assert briefed.sessions.held(PBX_TOKEN) is briefed.held
+        back = _FakeWorker()
+        assert not await briefed.attach(back)
+        (note,) = back.notes_to_the_model()
+        assert "queue" in note
+        assert "did not go through" not in note
 
     async def test_a_report_the_pbx_took_lets_the_session_go(self, pbx: Any) -> None:
         briefed, _ = _briefed_call(pbx, _destinations_brief())

@@ -234,6 +234,7 @@ class TransferDestination:
 
 TransferOutcome = Literal[
     "completed",
+    "queued",
     "declined",
     "no_answer",
     "busy",
@@ -242,14 +243,18 @@ TransferOutcome = Literal[
     "not_allowed",
     "connect_refused",
 ]
-"""How a transfer request ended. The first six are siphon-pbx's verdicts (`TransferVerdict`); the
-caller is with the destination only after `completed`, and still with the bot after the rest.
+"""How a transfer request ended. The first seven are siphon-pbx's verdicts (`TransferVerdict`); the
+caller is with the destination only after `completed`, and still with the bot after the rest, but
+for `queued`. That one (siphon-pbx 1.0.19) says the caller now waits in the queue they were
+transferred to: the PBX has closed the bot's socket, and dials the bot again on the same session if
+the caller leaves the line for it.
 `not_allowed` is a `403`: the PBX placed nothing, and its message says why. `connect_refused` is a
 `422` (siphon-pbx 1.0.10): the named instance was not one the PBX would place the consult on, or
 `connect` came with a mode other than `warm`; nothing was placed, and `reason` says why."""
 
 _TRANSFER_VERDICTS: tuple[TransferOutcome, ...] = (
     "completed",
+    "queued",
     "declined",
     "no_answer",
     "busy",
@@ -278,6 +283,8 @@ class TransferResult:
     @property
     def completed(self) -> bool:
         """Whether the caller has been put through, and is no longer with the bot.
+
+        False for `queued`: the caller has left the bot's socket, but may still come back to it.
 
         Returns:
             Whether the caller has been put through, and is no longer with the bot.
@@ -1735,7 +1742,8 @@ class VoiceSession:
 
         Held under the same lock as a report, so a report and a transfer never race: one sent while
         the other waits for its answer would act on a call the first may already have moved on.
-        A completed transfer ends the session on siphon-pbx's `transferred` port.
+        A completed transfer ends the session on siphon-pbx's `transferred` port. A `queued` one
+        does not: a caller who comes back from the queue can be transferred again.
 
         Args:
             destination: Destination name listed in the brief, or None when naming a number.

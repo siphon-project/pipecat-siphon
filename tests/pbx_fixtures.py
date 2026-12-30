@@ -119,6 +119,7 @@ TRANSFER_TO_DESTINATION = b'{"destination":"support","mode":"cold","summary":"an
 TRANSFER_TO_NUMBER = b'{"number":"+15550142","mode":"refer","summary":""}'
 TRANSFER_COMPLETED = b'{"outcome":"completed"}'
 TRANSFER_NO_ANSWER = b'{"outcome":"no_answer","reason":"nobody answered at the destination"}'
+TRANSFER_QUEUED = b'{"outcome":"queued"}'
 TRANSFER_REFUSED_WARM = (
     b'{"reason":"warm_not_yet_supported","message":"a warm transfer cannot be carried out by this '
     b'release; ask for cold or refer"}'

@@ -61,7 +61,9 @@ from pbx_fixtures import (
     REPORT_FAILED,
     REPORT_FINISHED,
     TRANSFER_BAD_REQUEST,
+    TRANSFER_COMPLETED,
     TRANSFER_NO_ANSWER,
+    TRANSFER_QUEUED,
     TRANSFER_REFUSED_CONNECT_NOT_WARM,
     TRANSFER_REFUSED_WARM,
     TRANSFER_TO_DESTINATION,
@@ -758,6 +760,15 @@ class TestTransfer:
         assert result.outcome == outcome
         assert not result.completed
 
+    async def test_a_caller_put_in_a_queue(self, pbx: FakePbx) -> None:
+        """Not a failure, and not completed: the caller waits, and may come back to the bot."""
+        pbx.transfer_body = TRANSFER_QUEUED
+        result = await VoiceSessionClient(pbx.url, SECRET).transfer(
+            TOKEN, destination="support", mode="cold"
+        )
+        assert result == TransferResult(outcome="queued")
+        assert not result.completed
+
     async def test_a_refusal_carries_its_reason_and_message(self, pbx: FakePbx) -> None:
         """Nothing was placed, and the message is what the model can tell the caller."""
         pbx.transfer_status = 403
@@ -942,6 +953,17 @@ class TestSessionTransfer:
         assert not (await session.transfer(destination="support", mode="cold")).completed
         assert not session.transferred
         assert await session.report(Finished()) is True
+
+    async def test_a_queued_caller_can_still_be_transferred(self, pbx: FakePbx) -> None:
+        """The session goes on while they wait: one who leaves the line is back on this token."""
+        session = VoiceSession(VoiceSessionClient(pbx.url, SECRET), TOKEN, _parsed(BRIEF_MENU))
+        pbx.transfer_body = TRANSFER_QUEUED
+
+        assert (await session.transfer(destination="support", mode="cold")).outcome == "queued"
+        pbx.transfer_body = TRANSFER_COMPLETED
+        assert (await session.transfer(destination="support", mode="cold")).completed
+        assert session.transferred
+        assert len(pbx.requests) == 2
 
     async def test_no_transfer_after_a_report(self, pbx: FakePbx) -> None:
         session = VoiceSession(VoiceSessionClient(pbx.url, SECRET), TOKEN, _parsed(BRIEF_MENU))
