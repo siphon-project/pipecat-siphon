@@ -592,6 +592,9 @@ A call your own system places through siphon-pbx's call API (from 1.0.10) can ca
 label for it, `destination.external_ref`; the brief gives it as `SessionBrief.external_ref`, so the
 bot finds what you set up for the call before placing it. It is not the organisation's
 `external_ref` in `context`.
+A visitor's browser that calls in on a web-call token dials no number. The brief gives
+`SessionBrief.web_call`, with the token's `id` and the `marker` your backend asked for it with, so the
+bot knows which order, ticket or visitor the call is about.
 On a registering trunk whose carrier puts the registration's username in the Request-URI,
 `context.called.number` is that username; `context.called.routed` (siphon-pbx 1.0.16) is the
 organisation's number the PBX routed the call by, in E.164, so a bot serving several numbers can
@@ -672,7 +675,7 @@ await session.report(Finished())  # once; any later report is dropped
 
 | call | route | what it does |
 |---|---|---|
-| `client.fetch_brief(token)` | `GET /voice/sessions/{token}` | the instructions, options, deadline, context and a placed call's `external_ref`; `None` on any failure |
+| `client.fetch_brief(token)` | `GET /voice/sessions/{token}` | the instructions, options, deadline, context, a placed call's `external_ref` and a web call's `web_call`; `None` on any failure |
 | `session.report(...)` | `POST .../report` | `Chose`, `Finished`, `Failed`, and on a consult `Accept` or `Decline`; sent once |
 | `session.transfer(..., connect=None)` | `POST .../transfer` | a `cold`, `warm` or `refer` transfer to a destination the brief lists, held until the verdict; `queued` (siphon-pbx 1.0.19) when the caller now waits in a queue, with the session still open |
 | `session.originate(...)` | `POST .../originate` | a new call to a destination the brief lists (as a `cold` transfer would reach it) or a number, which this bot then serves on a session of its own; answered once it is handed over, before it rings |

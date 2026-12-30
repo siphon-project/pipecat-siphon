@@ -83,6 +83,12 @@ MAX_TRANSFER_SUMMARY = 1_000
 MAX_EXTERNAL_REF = 128
 """The longest label a placed call carries, in characters (siphon-pbx's `MAX_EXTERNAL_REF`)."""
 
+MAX_WEB_CALL_MARKER = 64
+"""The longest marker a web call carries, in characters (siphon-pbx's `check_marker`)."""
+
+_WEB_CALL_MARKER = re.compile(rf"[0-9A-Za-z._:-]{{1,{MAX_WEB_CALL_MARKER}}}")
+"""A web call's marker, by the rule siphon-pbx checks it by when the token is made."""
+
 _DEADLINE_MAXIMUM = 65535
 """`deadline_secs` is a `u16` on the PBX side."""
 
@@ -834,6 +840,20 @@ _SESSION_KINDS: tuple[SessionKind, ...] = ("call", "consult")
 
 
 @dataclass(frozen=True)
+class WebCall:
+    """The web-call token a call came in on.
+
+    Parameters:
+        id: The token's id, which siphon-pbx's read-back route is asked with.
+        marker: The backend's own label for the call, or None when it gave none.
+
+    """
+
+    id: str
+    marker: str | None = None
+
+
+@dataclass(frozen=True)
 class SessionBrief:
     """What a bot is told about the call it has been handed.
 
@@ -849,6 +869,7 @@ class SessionBrief:
         kind: Whether the session serves a caller or consults a transfer destination.
         summary: On a consult, what the caller's bot said the call is about.
         external_ref: On a call placed through the API, the label its caller gave it.
+        web_call: On a call from a browser on a web-call token, which token and its marker.
 
     """
 
@@ -867,6 +888,9 @@ class SessionBrief:
     # finds what was set up for the call before it was placed. Not the organisation's own
     # `external_ref` in `context`, which is a different value. None for every other call.
     external_ref: str | None = None
+    # On a web call, the token it came in on. Such a call dials no number, so the backend's marker
+    # is what tells the bot which call it is answering. None for every other call.
+    web_call: WebCall | None = None
 
 
 @dataclass(frozen=True)
@@ -1103,6 +1127,29 @@ def _external_ref_from(value: Any) -> str | None:
     return value
 
 
+def _web_call_from(value: Any) -> WebCall | None:
+    """The web-call token a call came in on, its marker held to siphon-pbx's rule (`check_marker`).
+
+    As with `_external_ref_from`, a part the PBX would not send reads as None rather than failing
+    the brief: a bad marker loses the marker, and a `web_call` without an id is no web call.
+    """
+    if value is None:
+        return None
+    token_id = value.get("id") if isinstance(value, dict) else None
+    if not isinstance(token_id, str) or not token_id:
+        logger.warning("the brief's web_call is not one siphon-pbx sends; serving without it")
+        return None
+    marker = value.get("marker")
+    if marker is not None and (
+        not isinstance(marker, str) or _WEB_CALL_MARKER.fullmatch(marker) is None
+    ):
+        logger.warning(
+            "the brief's web_call.marker is not one siphon-pbx sends; serving without it"
+        )
+        marker = None
+    return WebCall(id=token_id, marker=marker)
+
+
 def parse_brief(raw: bytes | str) -> SessionBrief | None:
     """Read a brief as the PBX serves it, or None if it is not one. Never raises.
 
@@ -1159,6 +1206,7 @@ def parse_brief(raw: bytes | str) -> SessionBrief | None:
         kind=kind,
         summary=summary,
         external_ref=_external_ref_from(document.get("external_ref")),
+        web_call=_web_call_from(document.get("web_call")),
     )
 
 

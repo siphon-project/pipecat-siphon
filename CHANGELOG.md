@@ -16,6 +16,12 @@ All notable changes to this project are documented here. The format follows
   it, and the bot may transfer them again. Code that treats every outcome but `completed` as a
   failure should handle it. The example bot says nothing while they wait, and carries on the
   conversation if they come back.
+- **A web call's id and marker in the brief.** `SessionBrief.web_call` reads the top-level `web_call`
+  siphon-pbx puts in the brief of a call that came in on a web-call token: a `WebCall` with the
+  token's `id` and the `marker` the backend asked for it with. A web call dials no number, so the
+  marker is what tells the bot which call it is answering. None for every other call. A marker
+  siphon-pbx would have refused (not 1 to 64 letters, digits and `. _ : -`) reads as None with a
+  warning, as does a `web_call` without an id, and the brief is still served.
 
 ## [0.7.8] - 2026-12-18
 

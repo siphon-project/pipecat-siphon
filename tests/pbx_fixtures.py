@@ -251,6 +251,17 @@ BRIEF_PLACED_CALL = (
     b'","external_ref":"order-1234"}'
 )
 
+# A call from a browser on a web-call token: `web_call` at the top level, between `kind` and
+# `external_ref` in `SessionBrief`'s field order, the marker beside the id (`WebCallRef`). Derived
+# from BRIEF_PLACED_CALL and siphon-pbx 1.0.19's definitions (d6f859b), not captured from its
+# serializer.
+BRIEF_WEB_CALL = BRIEF_PLACED_CALL.replace(
+    b'"direction":"outbound"', b'"direction":"inbound"'
+).replace(
+    b'"external_ref":"order-1234"',
+    b'"web_call":{"id":"5a7c1d3e-0000-4000-8000-000000000001","marker":"order-77"}',
+)
+
 # A call on a registering trunk whose carrier put the registration's username in the Request-URI, so
 # `called.number` is that username as delivered and `called.routed` the number the inbound lookup
 # matched (siphon-pbx #576; field order from `CalledContext`: number, national, uri, routed).
