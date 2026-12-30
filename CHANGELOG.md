@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.9] - 2026-12-30
+
 ### Added
 
 - **A transfer to a queue is read as `queued`.** siphon-pbx 1.0.19 answers a `cold` transfer to a
