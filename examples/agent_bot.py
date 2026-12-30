@@ -2911,8 +2911,9 @@ class BriefedCall:
         number when the brief allows any. Checked here as well as by the schema and the PBX: a model
         is not bound by an enum, and a request the PBX refuses has already been announced to the
         caller. While the PBX decides, the caller is kept from the model (`TransferHold`). A
-        completed transfer ends the session and the PBX closes the stream; any other outcome leaves
-        the caller with the bot, and the model is told why so that it can say so.
+        completed transfer ends the session and the PBX closes the stream. So does one to a queue,
+        but its caller may come back. Any other outcome leaves the caller with the bot, and the
+        model is told why so that it can say so.
         """
         asked = self._transfer_asked(params.arguments)
         if isinstance(asked, str):
@@ -2950,6 +2951,12 @@ class BriefedCall:
             # The caller is with the destination. After a cold transfer the hold stays on and the
             # PBX closes this socket once it has bridged them; after a warm one it already has.
             self.sessions.release(self._held)
+            self._end_if_the_stream_outlives_the_grace()
+            return
+        if result.outcome == "queued":
+            # The caller waits in the queue, off this socket. The session stays held, and the note
+            # waits with it, for a caller who leaves the line and is dialled back to the bot.
+            self._held.note = BACK_FROM_THE_QUEUE_NOTE
             self._end_if_the_stream_outlives_the_grace()
             return
         self.transfer_hold.release()
@@ -3091,6 +3098,13 @@ TRANSFER_FAILED_NOTE = (
 Bracketed and third person for the reason KICKOFF is: it lands in the context as a user turn, which
 every provider here takes mid-call, and a first-person line would be answered literally. The words
 the caller hears are the model's own, in whatever language the call is in."""
+
+BACK_FROM_THE_QUEUE_NOTE = (
+    "[The caller waited in the queue you transferred them to, and has come back to you without"
+    " being helped there. Greet them back briefly, in the language you have been speaking with"
+    " them, and carry on helping them.]"
+)
+"""What the model is told when a caller it transferred to a queue is back on the same session."""
 
 TRANSFER_FAILURE_EXPLANATIONS: dict[str, str] = {
     "rejected": "the caller's phone refused to be transferred",

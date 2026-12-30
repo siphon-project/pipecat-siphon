@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A transfer to a queue is read as `queued`.** siphon-pbx 1.0.19 answers a `cold` transfer to a
+  queue with `{"outcome":"queued"}` as soon as the caller is waiting in it, which read as `failed`:
+  a bot could tell its model that a transfer failed that had gone through. `TransferOutcome` has the
+  new value. `TransferResult.completed` and `VoiceSession.transferred` stay False for it, since the
+  session goes on: the PBX dials the bot again on the same token when the caller leaves the line for
+  it, and the bot may transfer them again. Code that treats every outcome but `completed` as a
+  failure should handle it. The example bot says nothing while they wait, and carries on the
+  conversation if they come back.
+
 ## [0.7.8] - 2026-12-18
 
 ### Changed
